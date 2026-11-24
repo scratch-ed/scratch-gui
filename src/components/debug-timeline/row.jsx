@@ -1,8 +1,8 @@
 import React from 'react';
 import PropTypes from 'prop-types';
-import Grid from './grid.jsx';
 import styles from './debug-timeline.css';
 import GridContext from './grid-context.js';
+import {TRACK_HEIGHT} from './constants.ts';
 
 const Row = ({
     id,
@@ -14,6 +14,7 @@ const Row = ({
         <div
             key={`track-container-${id}`}
             className={styles.trackContainer}
+            style={{height: `${TRACK_HEIGHT}px`}}
         >
             {grid}
             {children}

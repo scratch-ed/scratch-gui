@@ -6,10 +6,10 @@ import isGreaterThanIcon from '../timeline/is-greater-than.png';
 import greenFlagIcon from '../green-flag/icon--green-flag.svg';
 import calendarIcon from '../timeline/calendar.png';
 
-export const TRACK_HEIGHT = 80;
+export const TRACK_HEIGHT = 50;
 
 export const SUB_BAR_NUM = 4;
-export const BAR_WIDTH = 80;
+export const BAR_WIDTH = 50;
 
 export const EVENT_TYPES = Object.freeze({
     EVENTS: 0,

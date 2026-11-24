@@ -234,7 +234,7 @@ const DebugTimeline = ({
                                 tickSize={tickSize}
                                 isGap={isGap}
                             />
-                            <div style={{position: 'relative', display: 'flex', flexDirection: 'column', gap: '1rem'}}>
+                            <div className={styles.rows}>
                                 <GridProvider
                                     timeTicks={timeTicks}
                                     tickSize={tickSize}

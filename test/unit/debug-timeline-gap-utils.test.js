@@ -32,5 +32,6 @@ describe('isEventInCompressedGap', () => {
             end: 6000
         });
         expect(getCompressedGapPosition(4000, timeTicks, tickSize, 80)).toBe(200);
+        expect(getCompressedGapPosition(4000, timeTicks, tickSize, 50)).toBe(125);
     });
 });

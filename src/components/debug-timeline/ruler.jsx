@@ -62,8 +62,8 @@ RulerBar.propTypes = {
 };
 
 const RulerIndicator = ({currentTick, timeTicks, tickSize}) => {
-    // offset based on padding in ruler-thumb, if between 7-8 it has the best centering of the tip
-    const leftOffset = getCompressedPlotPosition(currentTick, timeTicks, tickSize) - 7.5;
+    // Center the indicator's 10px-wide base on the selected time.
+    const leftOffset = getCompressedPlotPosition(currentTick, timeTicks, tickSize) - 5;
     return (
         <div
             className={styles.rulerThumb}
