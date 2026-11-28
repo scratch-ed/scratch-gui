@@ -10,28 +10,111 @@ $row-gap: 4px;
     width: 100%;
 }
 
+.timeline-container {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    height: 100%;
+    min-height: 0;
+}
+
+.timeline-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem;
+    min-width: 0;
+}
+
+.key-selector {
+    position: relative;
+    z-index: 25;
+    align-self: flex-start;
+}
+
+.key-selector-button {
+    padding: 0.4rem 0.7rem;
+    border: 1px solid #94a3b8;
+    border-radius: 0.25rem;
+    background: white;
+    cursor: pointer;
+}
+
+.key-selector-popup {
+    position: absolute;
+    top: 100%;
+    left: 0;
+    width: 20rem;
+    max-height: 18rem;
+    overflow-y: auto;
+    padding: 0.5rem;
+    border: 1px solid #94a3b8;
+    border-radius: 0.25rem;
+    background: white;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
+}
+
+.key-selector-options {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+}
+
+.key-selector-option {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0.25rem;
+    cursor: pointer;
+}
+
 .scroll-details {
     display: flex;
     flex-direction: row;
     flex-grow: 1;
 
-    width: 0;
+    width: 100%;
+    min-width: 0;
     height: 100%;
     min-height: 0;
 
     overflow: auto;
 }
 
+.key-selector-special {
+    padding-bottom: 0.5rem;
+    margin-bottom: 0.5rem;
+    border-bottom: 1px solid #94a3b8;
+    background: #f1f5f9;
+    font-weight: 600;
+}
+
 .content {
     padding: 0.5rem;
     display: flex;
     flex-direction: column;
-    width: 100%;
+    width: max-content;
+    min-width: 100%;
     height: 100%;
     min-height: 0;
     font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
     font-size: 0.75rem;
     font-weight: 500;
+}
+
+.events-group {
+    display: flex;
+    flex-direction: column;
+}
+
+.track-container.event-subrow {
+    height: 40px;
+}
+
+.event-subrow .grid-container {
+    height: 40px;
 }
 
 /** DEBUG CSS */
@@ -211,6 +294,43 @@ $row-gap: 4px;
     /*box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);*/
 }
 
+.key-hold {
+    position: absolute;
+    top: 50%;
+    z-index: 12;
+    height: 10px;
+    padding: 0;
+    transform: translateY(-50%);
+    border: 0;
+    border-radius: 5px;
+    cursor: help;
+}
+
+.key-hold-reacted {
+    background: #5da95d;
+}
+
+.key-hold-unreacted {
+    background: #e85c5c;
+}
+
+.key-hold:focus {
+    z-index: 16;
+    outline: 2px solid #1f5120;
+}
+
+.key-hold-label {
+    position: absolute;
+    left: 0;
+    bottom: 12px;
+    padding: 1px 3px;
+    border-radius: 3px;
+    background: #f4f4f5;
+    color: #222;
+    font-size: 11px;
+    white-space: nowrap;
+}
+
 .track-bar-container {
     position: absolute;
     z-index: 10;
@@ -280,6 +400,10 @@ $row-gap: 4px;
     gap: $row-gap;
 }
 
+.category-group {
+    flex: 0 0 auto;
+}
+
 .category-item {
     display: flex;
     flex-direction: row;
@@ -290,6 +414,16 @@ $row-gap: 4px;
     background-color: #f4f4f5;
 
     width: 100%;
+}
+
+.category-subrow {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 40px;
+    background: #f4f4f5;
+    border-top: 1px solid #d4d4d8;
+    font-size: 0.8rem;
 }
 
 .category-item-text {
