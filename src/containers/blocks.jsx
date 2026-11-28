@@ -18,6 +18,7 @@ import {BLOCKS_DEFAULT_SCALE, STAGE_DISPLAY_SIZES} from '../lib/layout-constants
 import DropAreaHOC from '../lib/drop-area-hoc.jsx';
 import DragConstants from '../lib/drag-constants';
 import defineDynamicBlock from '../lib/define-dynamic-block';
+import reserveTimelineSpace from '../lib/code-timeline-workspace';
 import {DEFAULT_THEME, getColorsForTheme, themeMap} from '../lib/themes';
 import {injectExtensionBlockTheme, injectExtensionCategoryTheme} from '../lib/themes/blockHelpers';
 
@@ -78,6 +79,7 @@ class Blocks extends React.Component {
             'onVisualReport',
             'onWorkspaceUpdate',
             'onWorkspaceMetricsChange',
+            'reportToolboxWidth',
             'setBlocks',
             'setLocale'
         ]);
@@ -110,6 +112,11 @@ class Blocks extends React.Component {
             {rtl: this.props.isRtl, toolbox: this.props.toolboxXML, colours: getColorsForTheme(this.props.theme)}
         );
         this.workspace = this.ScratchBlocks.inject(this.blocks, workspaceConfig);
+        if (this.props.getTimelineRect) {
+            reserveTimelineSpace(this.workspace, this.props.getTimelineRect);
+        }
+        this.reportToolboxWidth();
+        window.addEventListener('resize', this.reportToolboxWidth);
 
         // Register buttons under new callback keys for creating variables,
         // lists, and procedures from extensions.
@@ -199,12 +206,22 @@ class Blocks extends React.Component {
         }
     }
     componentWillUnmount () {
+        window.removeEventListener('resize', this.reportToolboxWidth);
         this.detachVM();
         this.workspace.dispose();
         clearTimeout(this.toolboxUpdateTimeout);
 
         // Clear the flyout blocks so that they can be recreated on mount.
         this.props.vm.clearFlyoutBlocks();
+    }
+    /**
+     * Report the current toolbox and palette width to the Code layout.
+     * @returns {void} Updates the parent when a callback is provided.
+     */
+    reportToolboxWidth () {
+        if (this.props.onWorkspaceReady && this.workspace.getToolbox()) {
+            this.props.onWorkspaceReady(this.workspace.getToolbox().getWidth());
+        }
     }
     overrideBlocklyMethods () {
         this.ScratchBlocks.WorkspaceSvg.prototype.indicateBlock = function (id, isIndicated, color) {
@@ -262,6 +279,7 @@ class Blocks extends React.Component {
         const categoryId = this.workspace.toolbox_.getSelectedCategoryId();
         const offset = this.workspace.toolbox_.getCategoryScrollOffset();
         this.workspace.updateToolbox(this.props.toolboxXML);
+        this.reportToolboxWidth();
         this._renderedToolboxXML = this.props.toolboxXML;
 
         // In order to catch any changes that mutate the toolbox during "normal runtime"
@@ -608,6 +626,8 @@ class Blocks extends React.Component {
             updateMetrics: updateMetricsProp,
             useCatBlocks,
             workspaceMetrics,
+            getTimelineRect,
+            onWorkspaceReady,
             ...props
         } = this.props;
         /* eslint-enable no-unused-vars */
@@ -653,6 +673,8 @@ class Blocks extends React.Component {
 }
 
 Blocks.propTypes = {
+    getTimelineRect: PropTypes.func,
+    onWorkspaceReady: PropTypes.func,
     anyModalVisible: PropTypes.bool,
     canUseCloud: PropTypes.bool,
     customProceduresVisible: PropTypes.bool,
