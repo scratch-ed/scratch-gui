@@ -25,8 +25,24 @@ $row-gap: 4px;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
+    justify-content: space-between;
     gap: 0.75rem;
     min-width: 0;
+}
+
+.compact-timeline .timeline-controls {
+    flex-wrap: nowrap;
+}
+
+.compact-timeline .key-selector {
+    align-self: center;
+    min-width: 0;
+}
+
+.compact-timeline .key-selector-button {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .key-selector {
@@ -55,6 +71,18 @@ $row-gap: 4px;
     border-radius: 0.25rem;
     background: white;
     box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
+}
+
+.compact-timeline .key-selector-popup {
+    top: auto;
+    bottom: 100%;
+    max-width: min(20rem, 80vw);
+    max-height: min(18rem, 60vh);
+}
+
+[dir="rtl"] .compact-timeline .key-selector-popup {
+    left: auto;
+    right: 0;
 }
 
 .key-selector-options {
@@ -107,14 +135,6 @@ $row-gap: 4px;
 .events-group {
     display: flex;
     flex-direction: column;
-}
-
-.track-container.event-subrow {
-    height: 40px;
-}
-
-.event-subrow .grid-container {
-    height: 40px;
 }
 
 /** DEBUG CSS */
@@ -197,6 +217,8 @@ $row-gap: 4px;
 .ruler-subbar {
     position: relative;
 
+    box-sizing: border-box;
+    flex-shrink: 0;
     height: 100%;
 }
 
@@ -254,7 +276,8 @@ $row-gap: 4px;
 }
 
 .grid-item {
-    flex-grow: 1;
+    box-sizing: border-box;
+    flex-shrink: 0;
     height: 100%;
 
     border-right: 1px dashed rgba(129, 129, 129, 0.75);
@@ -420,7 +443,6 @@ $row-gap: 4px;
     display: flex;
     align-items: center;
     justify-content: center;
-    height: 40px;
     background: #f4f4f5;
     border-top: 1px solid #d4d4d8;
     font-size: 0.8rem;

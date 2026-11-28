@@ -6,6 +6,26 @@ $line-margin: 8px;
 $timeline-color: black;
 $background-color: white;
 
+.compact-controls {
+    display: flex;
+    justify-content: flex-end;
+    flex: none;
+    gap: 0.25rem;
+    padding: 0.2rem;
+}
+
+.compact-button {
+    border: 0;
+    background: transparent;
+    cursor: pointer;
+    padding: 0.2rem;
+}
+
+.compact-button img {
+    width: 1.5rem;
+    height: 1.5rem;
+}
+
 .flex-row {
     display: flex;
     flex-grow: 1;
