@@ -1,4 +1,4 @@
-import React from 'react';
+import React, {useRef} from 'react';
 import PropTypes from 'prop-types';
 import {getCompressedGap, getCompressedGapPosition} from './gap-utils.js';
 import {BAR_WIDTH} from './constants.ts';
@@ -7,13 +7,16 @@ import ReactTooltip from 'react-tooltip';
 import styles from '../timeline/timeline.css';
 import GapTooltip from './gap-tooltip.jsx';
 import Event from './event.jsx';
+import debugStyles from './debug-timeline.css';
 
-const groupEventsByGaps = (events, timeTicks, tickSize, isGap) => {
+let nextRowId = 0;
+
+const groupEventsByGaps = (events, timeTicks, tickSize, isGap, holdReactions) => {
     const visibleEvents = [];
     const gapGroups = new Map();
 
     for (const event of events) {
-        const gap = getCompressedGap(event.begin, timeTicks, tickSize, isGap);
+        const gap = holdReactions.has(event) ? null : getCompressedGap(event.begin, timeTicks, tickSize, isGap);
         if (gap) {
             const position = getCompressedGapPosition(
                 event.begin,
@@ -43,16 +46,50 @@ const groupEventsByGaps = (events, timeTicks, tickSize, isGap) => {
 const EventsBarRow = ({
     activeTargetName,
     events,
+    holds,
     timeTicks,
     tickSize,
     isGap,
+    timestampEnd,
     onBroadcastClick
 }) => {
+    const rowId = useRef(null);
+    if (rowId.current === null) rowId.current = nextRowId++;
+    // Determine which key input events are associated with reactions for the active target.
+    const holdReactions = new Set(holds.flatMap(hold => hold.inputs.flatMap(input =>
+        input.events.filter(event => event.sprites.includes(activeTargetName))
+    )));
     const {visibleEvents, gapEvents} =
-        groupEventsByGaps(events, timeTicks, tickSize, isGap);
+        groupEventsByGaps(events, timeTicks, tickSize, isGap, holdReactions);
 
     return (
         <>
+            {holds.map((hold, index) => {
+                // Compute the position and size of the key hold for rendering.
+                const left = getCompressedPlotPosition(hold.start, timeTicks, tickSize);
+                const end = hold.end === null ? timestampEnd : hold.end;
+                const width = Math.max(8, getCompressedPlotPosition(end, timeTicks, tickSize) - left);
+                const endDescription = hold.end === null ? `still held at ${end} ms` :
+                    hold.truncated ? `history ends at ${end} ms` : `released at ${end} ms`;
+                const status = hold.reacts ? `started a thread for ${activeTargetName}` :
+                    `did not start a thread for ${activeTargetName}`;
+                const description = `${hold.key}: pressed at ${hold.start} ms, until ${endDescription}; ` +
+                    `${Math.max(0, end - hold.start)} ms; ${status}; ` +
+                    `${hold.nonReactingRepeats} repeated keydown(s) did not start ${activeTargetName}`;
+                return (
+                    <button
+                        key={`hold-${index}`}
+                        aria-label={description}
+                        className={`${debugStyles.keyHold} ${hold.reacts ? debugStyles.keyHoldReacted :
+                            debugStyles.keyHoldUnreacted}`}
+                        style={{left: `${left}px`, width: `${width}px`}}
+                        title={description}
+                        type="button"
+                    >
+                        <span className={debugStyles.keyHoldLabel}>{hold.key}</span>
+                    </button>
+                );
+            })}
             {visibleEvents.map((event, index) => {
                 const left = getCompressedPlotPosition(
                     event.begin,
@@ -77,14 +114,14 @@ const EventsBarRow = ({
                     <div>
                         <div
                             className={styles.tooltipDataGap}
-                            data-for={`gap-${index}`}
+                            data-for={`gap-${rowId.current}-${index}`}
                             data-tip=""
                             style={{
                                 left: `${gapGroup.left - 8}px`
                             }}
                         />
                         <ReactTooltip
-                            id={`gap-${index}`}
+                            id={`gap-${rowId.current}-${index}`}
                             className={styles.tooltip}
                             effect="solid"
                             place="left"
@@ -101,9 +138,11 @@ const EventsBarRow = ({
 EventsBarRow.propTypes = {
     activeTargetName: PropTypes.string,
     events: PropTypes.arrayOf(PropTypes.object),
+    holds: PropTypes.arrayOf(PropTypes.object).isRequired,
     timeTicks: PropTypes.arrayOf(PropTypes.number).isRequired,
     tickSize: PropTypes.number.isRequired,
     isGap: PropTypes.func.isRequired,
+    timestampEnd: PropTypes.number.isRequired,
     onBroadcastClick: PropTypes.func
 };
 
