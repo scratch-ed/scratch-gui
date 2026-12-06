@@ -33,7 +33,7 @@ describe('debug timeline category labels', () => {
             .dive();
         const label = 'Broadcast received: A very long broadcast message';
 
-        expect(item.prop('title')).toBe(label);
+        expect(item.findWhere(node => node.prop('title') === label)).toHaveLength(1);
         expect(item.find('span').text()).toBe(label);
     });
 
@@ -49,7 +49,7 @@ describe('debug timeline category labels', () => {
             .children()
             .dive();
 
-        expect(item.prop('title')).toBe('Key pressed');
+        expect(item.findWhere(node => node.prop('title') === 'Key pressed')).toHaveLength(1);
         expect(item.find('span').text()).toBe('Key pressed');
     });
 
@@ -90,7 +90,7 @@ describe('debug timeline category labels', () => {
             .find('ActiveBarElement')
             .dive();
 
-        expect(categoryItem.prop('style').height).toBe('50px');
+        expect(categoryItem.findWhere(node => node.prop('title') === 'Key pressed').prop('style').height).toBe('50px');
         expect(eventRow.prop('style').height).toBe('50px');
         expect(scriptRow.prop('style').height).toBe('50px');
         expect(activeBar.prop('style').height).toBe('50px');
@@ -137,5 +137,37 @@ describe('debug timeline category labels', () => {
         expect(normalBar.prop('style').width).toBe('50px');
         expect(gapBar.prop('style').width).toBe('50px');
         expect(grid.findWhere(node => node.prop('style') && node.prop('style').width === '50px')).toHaveLength(2);
+    });
+
+    test('uses the same proportional widths for ruler and grid subdivisions', () => {
+        const isGap = jest.fn(() => false);
+        const ticks = [0, 100, 200];
+        const ruler = shallow(
+            <Ruler
+                isGap={isGap}
+                tickSize={100}
+                timeTicks={ticks}
+            />
+        );
+        const grid = shallow(
+            <Grid
+                isGap={isGap}
+                tickSize={100}
+                timeTicks={ticks}
+            />
+        );
+        const rulerBar = ruler.find('RulerBar').at(0)
+            .dive();
+        const rulerSubbars = rulerBar.find('RulerSubBar');
+        const gridItems = grid.find('GridItem');
+        expect(rulerSubbars).toHaveLength(4);
+        expect(gridItems).toHaveLength(8);
+        rulerSubbars.forEach((subbar, index) => {
+            const rulerWidth = subbar.dive().prop('style').flexBasis;
+            const gridWidth = gridItems.at(index).dive()
+                .prop('style').flexBasis;
+            expect(rulerWidth).toBe('25%');
+            expect(gridWidth).toBe(rulerWidth);
+        });
     });
 });

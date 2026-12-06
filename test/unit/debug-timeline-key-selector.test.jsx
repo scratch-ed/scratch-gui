@@ -68,3 +68,21 @@ test('closes on an outside click or Escape, but not inside', async () => {
     document.body.removeChild(host);
     await new Promise(resolve => setTimeout(resolve, 10));
 });
+
+test('limits the compact popup to the space above its button', () => {
+    const selector = mount(<KeySelector
+        compact
+        selectedKeys={['any']}
+        onChange={jest.fn()}
+        showRedHolds={false}
+        onShowRedHoldsChange={jest.fn()}
+        showSeparate={false}
+        onShowSeparateChange={jest.fn()}
+    />);
+    const details = selector.find('details').getDOMNode();
+    details.getBoundingClientRect = () => ({top: 100});
+    details.open = true;
+    selector.find('details').simulate('toggle');
+    expect(selector.find('details > div').prop('style').maxHeight).toBe('min(18rem, 92px)');
+    selector.unmount();
+});

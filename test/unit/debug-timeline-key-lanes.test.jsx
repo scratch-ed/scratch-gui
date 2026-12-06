@@ -6,6 +6,7 @@ import Category from '../../src/components/debug-timeline/category.jsx';
 import EventsBarRow from '../../src/components/debug-timeline/events-bar-row.jsx';
 import KeySelector from '../../src/components/debug-timeline/key-selector.jsx';
 import Row from '../../src/components/debug-timeline/row.jsx';
+import TimelineControls from '../../src/containers/timeline-controls.jsx';
 
 jest.mock('scratch-vm', () => class VirtualMachine {});
 jest.mock('../../src/components/debug-timeline/constants.ts', () => ({
@@ -54,6 +55,13 @@ test('filters red-only lanes and combines or separates visible key holds', () =>
     };
     const timeline = shallow(<DebugTimeline {...props} />);
     expect(timeline.find(KeySelector)).toHaveLength(1);
+    expect(timeline.find(TimelineControls)).toHaveLength(0);
+    timeline.setProps({compact: true});
+    expect(timeline.find('div').filterWhere(node =>
+        node.children().some(KeySelector) && node.children().some(TimelineControls)
+    )).toHaveLength(1);
+    timeline.find(KeySelector).prop('onShowRedHoldsChange')({target: {checked: true}});
+    timeline.find(KeySelector).prop('onShowSeparateChange')({target: {checked: true}});
     expect(timeline.find(Category).prop('categories')
         .map(category => category.name)).toEqual(['Events']);
     expect(timeline.find(Category).prop('eventKeys')).toEqual(['a', 'b']);
@@ -111,6 +119,7 @@ test('retains a key lane containing green holds when red holds for that key are 
         visibleKeys={['any']}
         onSetVisibleKeys={jest.fn()}
     />);
+    timeline.find(KeySelector).prop('onShowSeparateChange')({target: {checked: true}});
     timeline.find(KeySelector).prop('onShowRedHoldsChange')({target: {checked: false}});
     expect(timeline.find(Category).prop('eventKeys')).toEqual(['a']);
     expect(timeline.find(EventsBarRow).at(1)
