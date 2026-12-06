@@ -6,7 +6,7 @@ import Category from '../../src/components/debug-timeline/category.jsx';
 import EventsBarRow from '../../src/components/debug-timeline/events-bar-row.jsx';
 import KeySelector from '../../src/components/debug-timeline/key-selector.jsx';
 import Row from '../../src/components/debug-timeline/row.jsx';
-import TimelineControls from '../../src/containers/timeline-controls.jsx';
+import DebugTimelineControls from '../../src/containers/debug-timeline-controls.jsx';
 
 jest.mock('scratch-vm', () => class VirtualMachine {});
 jest.mock('../../src/components/debug-timeline/constants.ts', () => ({
@@ -55,17 +55,15 @@ test('filters red-only lanes and combines or separates visible key holds', () =>
     };
     const timeline = shallow(<DebugTimeline {...props} />);
     expect(timeline.find(KeySelector)).toHaveLength(1);
-    expect(timeline.find(TimelineControls)).toHaveLength(0);
-    timeline.setProps({compact: true});
     expect(timeline.find('div').filterWhere(node =>
-        node.children().some(KeySelector) && node.children().some(TimelineControls)
+        node.children().some(KeySelector) && node.children().some(DebugTimelineControls)
     )).toHaveLength(1);
     timeline.find(KeySelector).prop('onShowRedHoldsChange')({target: {checked: true}});
     timeline.find(KeySelector).prop('onShowSeparateChange')({target: {checked: true}});
     expect(timeline.find(Category).prop('categories')
         .map(category => category.name)).toEqual(['Events']);
     expect(timeline.find(Category).prop('eventKeys')).toEqual(['a', 'b']);
-    expect(timeline.find(Row).filterWhere(row => row.prop('compact'))).toHaveLength(2);
+    expect(timeline.find(Row).map(row => row.prop('id'))).toEqual(['events', 'key-a', 'key-b']);
     expect(timeline.find(EventsBarRow)).toHaveLength(3);
     const rows = timeline.find(EventsBarRow);
     expect(rows.at(0).prop('events')).toEqual([events[8]]);

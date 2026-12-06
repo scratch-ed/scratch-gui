@@ -98,7 +98,7 @@ describe('debug timeline category labels', () => {
         expect(onSelectBar).toHaveBeenCalledWith(10, 20);
     });
 
-    test('centers the compact ruler indicator on the selected time', () => {
+    test('centers the ruler indicator on the selected time', () => {
         const isGap = jest.fn(() => false);
         const indicator = shallow(
             <Ruler
