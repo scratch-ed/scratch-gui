@@ -14,6 +14,7 @@ import VM from "scratch-vm";
 import {getNonWaitActivityRanges, hasNonWaitActivity} from './timeline-utils.js';
 import {getKeyHolds, getKeyLanes, getKeyRecordingEnd, prepareKeyHoldDisplay} from './key-holds.js';
 import KeySelector from './key-selector.jsx';
+import TimelineControls from '../../containers/timeline-controls.jsx';
 
 const getActiveTargetName = (editingTarget, sprites, stage) => {
     if (editingTarget === stage.id) {
@@ -166,7 +167,7 @@ const createBroadcastEventMap = (events, target) => {
 
 const DebugTimeline = ({
     vm, paused, activeThreads, zoomLevel, timeFrame, editingTarget, sprites, stage, timestamps, events,
-    locateActive, setFrame, onLocateActiveBullet, onBroadcastClick, visibleKeys, onSetVisibleKeys
+    locateActive, setFrame, onLocateActiveBullet, onBroadcastClick, visibleKeys, onSetVisibleKeys, compact
 }) => {
     const activeTargetName = getActiveTargetName(editingTarget, sprites, stage);
     const categories = getCategories(activeThreads, events !== null && events.length > 0);
@@ -215,12 +216,15 @@ const DebugTimeline = ({
     useEffect(() => {
         if ((locateActive || timeFrame !== -1) && rulerIndicatorRef.current) {
             const timer = setTimeout(() => {
+                const container = rulerIndicatorRef.current.querySelector(`.${styles.scrollDetails}`);
                 const rulerIndicator = rulerIndicatorRef.current.querySelector(`.${styles.rulerThumb}`);
-                if (rulerIndicator !== null) {
-                    rulerIndicator.scrollIntoView({
-                        behavior: 'smooth',
-                        block: 'center',
-                        inline: 'center'
+                if (rulerIndicator && container) {
+                    const indicatorRect = rulerIndicator.getBoundingClientRect();
+                    const containerRect = container.getBoundingClientRect();
+                    container.scrollTo({
+                        left: container.scrollLeft + indicatorRect.left - containerRect.left -
+                            (containerRect.width / 2),
+                        behavior: 'smooth'
                     });
                 }
                 if (locateActive) {
@@ -234,11 +238,12 @@ const DebugTimeline = ({
 
     return (
         <div
-            className={styles.timelineContainer}
+            className={`${styles.timelineContainer} ${compact ? styles.compactTimeline : ''}`}
             ref={rulerIndicatorRef}
         >
             <div className={styles.timelineControls}>
                 <KeySelector
+                    compact={compact}
                     selectedKeys={visibleKeys}
                     onChange={onSetVisibleKeys}
                     showRedHolds={showRedHolds}
@@ -246,6 +251,7 @@ const DebugTimeline = ({
                     showSeparate={showSeparate}
                     onShowSeparateChange={handleShowSeparateChange}
                 />
+                {compact && <TimelineControls compact />}
             </div>
             <div className={styles.scrollDetails}>
                 <div className={styles.content}>
@@ -329,6 +335,7 @@ const DebugTimeline = ({
 };
 
 DebugTimeline.propTypes = {
+    compact: PropTypes.bool,
     vm: PropTypes.instanceOf(VM).isRequired,
     paused: PropTypes.bool,
     activeThreads: PropTypes.instanceOf(Map).isRequired,

@@ -6,7 +6,7 @@ import isGreaterThanIcon from '../timeline/is-greater-than.png';
 import greenFlagIcon from '../green-flag/icon--green-flag.svg';
 import calendarIcon from '../timeline/calendar.png';
 
-export const TRACK_HEIGHT = 50;
+export const TRACK_HEIGHT = 20;
 
 export const SUB_BAR_NUM = 4;
 export const BAR_WIDTH = 50;

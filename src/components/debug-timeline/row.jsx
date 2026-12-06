@@ -14,6 +14,7 @@ const Row = ({
     return (
         <div
             key={`track-container-${id}`}
+            style={{height: `${TRACK_HEIGHT}px`}}
             className={`${styles.trackContainer} ${compact ? styles.eventSubrow : ''}`}
         >
             {grid}

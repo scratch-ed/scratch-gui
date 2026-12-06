@@ -13,6 +13,7 @@ const CategoryItem = ({category, eventKeys}) => {
         <div className={styles.categoryGroup}>
             <div
                 className={styles.categoryItem}
+                title={label}
                 style={{
                     height: `${TRACK_HEIGHT}px`,
                     minHeight: `${TRACK_HEIGHT}px`
@@ -32,7 +33,11 @@ const CategoryItem = ({category, eventKeys}) => {
             />
             </div>
             {category.id === EVENT_TYPES.EVENTS && eventKeys.map(key => (
-                <div key={key} className={styles.categorySubrow}>
+                <div
+                    key={key}
+                    className={styles.categorySubrow}
+                    style={{height: `${TRACK_HEIGHT}px`}}
+                >
                     {key}
                 </div>
             ))}

@@ -19,6 +19,7 @@ const GridItem = ({startTick, currentSubBar, tickSize}) => {
     return (
         <div
             className={styles.gridItem}
+            style={{flexBasis: `${100 / SUB_BAR_NUM}%`}}
             title={`${currentTick}-${currentTick + width}`}
         >
             <div className="mix-grid-item-content" />

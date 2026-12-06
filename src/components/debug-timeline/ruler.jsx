@@ -28,7 +28,7 @@ const RulerSubBar = ({subBarIndex}) => {
     return (
         <div
             className={`${styles.rulerSubbar} ${borderClass}`}
-            style={{width: `${BAR_WIDTH / SUB_BAR_NUM}px`}}
+            style={{flexBasis: `${100 / SUB_BAR_NUM}%`}}
         />
     );
 };
