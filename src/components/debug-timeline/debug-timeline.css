@@ -1,4 +1,4 @@
-$ruler-height: 32px;
+$ruler-height: 24px;
 $row-gap: 4px;
 $event-icon-size: 14px;
 $event-marker-size: 19px;
@@ -30,6 +30,7 @@ $event-marker-size: 19px;
     justify-content: space-between;
     gap: 0.75rem;
     min-width: 0;
+    padding: 0.2rem;
 }
 
 .navigation-controls {
@@ -70,7 +71,7 @@ $event-marker-size: 19px;
     border-radius: 0.25rem;
     background: white;
     font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
-    font-size: 0.75rem;
+    font-size: 0.7rem;
     font-weight: 500;
     cursor: pointer;
     overflow: hidden;
@@ -141,7 +142,7 @@ $event-marker-size: 19px;
     height: 100%;
     min-height: 0;
     font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
-    font-size: 0.75rem;
+    font-size: 0.625rem;
     font-weight: 500;
 }
 
@@ -203,7 +204,7 @@ $event-marker-size: 19px;
     padding-left: 0.25rem;
     padding-right: 0.25rem;
 
-    font-size: 0.75rem;
+    font-size: 0.625rem;
 
     color: #334155;
 }
@@ -224,7 +225,7 @@ $event-marker-size: 19px;
     display: flex;
     flex-direction: row;
 
-    height: 10px;
+    height: 6px;
 }
 
 .ruler-subbar {
@@ -247,9 +248,9 @@ $event-marker-size: 19px;
     width: 0;
     height: 0;
 
-    border-left: 5px solid transparent;
-    border-right: 5px solid transparent;
-    border-top: 10px solid black;
+    border-left: 3px solid transparent;
+    border-right: 3px solid transparent;
+    border-top: 6px solid black;
 
     transition: left 0.2s linear;
     z-index: 20;
