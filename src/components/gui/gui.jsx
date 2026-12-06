@@ -1,7 +1,7 @@
 import classNames from 'classnames';
 import omit from 'lodash.omit';
 import PropTypes from 'prop-types';
-import React, {useState} from 'react';
+import React, {useCallback, useLayoutEffect, useRef, useState} from 'react';
 import {defineMessages, FormattedMessage, injectIntl, intlShape} from 'react-intl';
 import {connect} from 'react-redux';
 import MediaQuery from 'react-responsive';
@@ -16,6 +16,7 @@ import TargetPane from '../../containers/target-pane.jsx';
 import SoundTab from '../../containers/sound-tab.jsx';
 import TestResultsTab from '../../containers/test-results-tab.jsx';
 import TimelineTab from '../../containers/timeline-tab.jsx';
+import DebugTimeline from '../debug-timeline/debug-timeline.jsx';
 import StageWrapper from '../../containers/stage-wrapper.jsx';
 import BroadcastFlowchart from '../broadcast-flowchart/broadcast-flowchart.jsx';
 import GraphContainer from '../graph-container/graph-container.jsx';
@@ -38,6 +39,7 @@ import TelemetryModal from '../telemetry-modal/telemetry-modal.jsx';
 import layout, {STAGE_SIZE_MODES} from '../../lib/layout-constants';
 import {resolveStageSize} from '../../lib/screen-utils';
 import {themeMap} from '../../lib/themes';
+import useCodeTimeline from './use-code-timeline';
 
 import styles from './gui.css';
 import addExtensionIcon from './icon--extensions.svg';
@@ -64,6 +66,10 @@ let isRendererSupported = null;
 const GUIComponent = props => {
     const [isTimelineSplit, setIsTimelineSplit] = useState(false);
     const [selectedBroadcastEvent, setSelectedBroadcastEvent] = useState(null);
+    const [toolboxWidth, setToolboxWidth] = useState(null);
+    const stageColumnRef = useRef(null);
+    const timelineRef = useRef(null);
+    const blocksWrapperRef = useRef(null);
 
     const {
         accountNavOpen,
@@ -145,6 +151,31 @@ const GUIComponent = props => {
         vm,
         ...componentProps
     } = omit(props, 'dispatch');
+    const {visible: showCodeTimeline, height: codeTimelineHeight} = useCodeTimeline({
+        timeSliderMode, blocksTabVisible, isFullScreen, isPlayerOnly, stageSizeMode, stageColumnRef
+    });
+    const setStageColumnRef = useCallback(element => {
+        stageColumnRef.current = element;
+    }, []);
+    const setBlocksWrapperRef = useCallback(element => {
+        blocksWrapperRef.current = element;
+    }, []);
+    const setTimelineRef = useCallback(element => {
+        timelineRef.current = element;
+    }, []);
+    const getTimelineRect = useCallback(() => (
+        timelineRef.current ? timelineRef.current.getBoundingClientRect() : null
+    ), []);
+    useLayoutEffect(() => {
+        if (!blocksTabVisible || isPlayerOnly) return;
+        const resize = () => window.dispatchEvent(new Event('resize'));
+        resize();
+        if (typeof ResizeObserver === 'undefined' || !blocksWrapperRef.current) return;
+        const observer = new ResizeObserver(resize);
+        observer.observe(blocksWrapperRef.current);
+        if (timelineRef.current) observer.observe(timelineRef.current);
+        return () => observer.disconnect();
+    }, [showCodeTimeline, toolboxWidth, blocksTabVisible, isPlayerOnly]);
     if (children) {
         return <Box {...componentProps}>{children}</Box>;
     }
@@ -376,12 +407,17 @@ const GUIComponent = props => {
                                     }
                                 </TabList>
                                 <TabPanel className={tabClassNames.tabPanel}>
-                                    <Box className={styles.blocksWrapper}>
+                                    <Box
+                                        className={styles.blocksWrapper}
+                                        componentRef={setBlocksWrapperRef}
+                                    >
                                         <Blocks
                                             key={`${blocksId}/${theme}`}
                                             canUseCloud={canUseCloud}
                                             grow={1}
+                                            getTimelineRect={getTimelineRect}
                                             isVisible={blocksTabVisible}
+                                            onWorkspaceReady={setToolboxWidth}
                                             options={{
                                                 media: `${basePath}static/${themeMap[theme].blocksMediaFolder}/`
                                             }}
@@ -389,6 +425,19 @@ const GUIComponent = props => {
                                             theme={theme}
                                             vm={vm}
                                         />
+                                        {/* DebugTimeline in the Code tab */}
+                                        {showCodeTimeline && toolboxWidth !== null &&
+                                            <Box
+                                                className={styles.codeTimeline}
+                                                componentRef={setTimelineRef}
+                                                style={{
+                                                    height: codeTimelineHeight,
+                                                    [isRtl ? 'right' : 'left']: toolboxWidth
+                                                }}
+                                            >
+                                                <DebugTimeline compact />
+                                            </Box>
+                                        }
                                     </Box>
                                     <Box className={styles.extensionButtonContainer}>
                                         <button
@@ -450,7 +499,10 @@ const GUIComponent = props => {
                                 <Backpack host={backpackHost} />
                             ) : null}
                         </Box>
-                        <Box className={classNames(styles.stageAndTargetWrapper, styles[stageSize])}>
+                        <Box
+                            className={classNames(styles.stageAndTargetWrapper, styles[stageSize])}
+                            componentRef={setStageColumnRef}
+                        >
                             <StageWrapper
                                 isFullScreen={isFullScreen}
                                 isRendererSupported={isRendererSupported}

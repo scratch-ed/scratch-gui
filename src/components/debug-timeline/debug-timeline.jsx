@@ -243,7 +243,6 @@ const DebugTimeline = ({
         >
             <div className={styles.timelineControls}>
                 <KeySelector
-                    compact={compact}
                     selectedKeys={visibleKeys}
                     onChange={onSetVisibleKeys}
                     showRedHolds={showRedHolds}
