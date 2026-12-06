@@ -6,26 +6,6 @@ $line-margin: 8px;
 $timeline-color: black;
 $background-color: white;
 
-.compact-controls {
-    display: flex;
-    justify-content: flex-end;
-    flex: none;
-    gap: 0.25rem;
-    padding: 0.2rem;
-}
-
-.compact-button {
-    border: 0;
-    background: transparent;
-    cursor: pointer;
-    padding: 0.2rem;
-}
-
-.compact-button img {
-    width: 1.2rem;
-    height: 1.2rem;
-}
-
 .flex-row {
     display: flex;
     flex-grow: 1;
@@ -337,31 +317,4 @@ $arrow-rounding: 0.125rem;
 
 .floatButton:active {
     transform: scale(0.98);
-}
-
-.mode {
-    padding: 10px 20px;
-    border: none;
-    border-radius: 5px;
-    cursor: pointer;
-}
-
-.debugControls {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 1rem;
-    margin-top: 20px;
-    margin-bottom: 20px;
-    padding: 0 20px;
-}
-
-.debugButtons {
-    display: flex;
-    align-items: center;
-    gap: 1rem;
-}
-
-.chartButton {
-    align-self: flex-start;
 }
