@@ -97,7 +97,6 @@ const messages = defineMessages({
 let isRendererSupported = null;
 
 const GUIComponent = props => {
-    const [isTimelineSplit, setIsTimelineSplit] = useState(false);
     const [selectedBroadcastEvent, setSelectedBroadcastEvent] = useState(null);
     const [categoryWidth, setCategoryWidth] = useState(null);
     const [inspectOpen, setInspectOpen] = useState(false);
@@ -292,21 +291,10 @@ const GUIComponent = props => {
 
     const handleBroadcastClick = event => {
         setSelectedBroadcastEvent(event);
-        setIsTimelineSplit(true);
     };
 
     const handleBroadcastClose = () => {
         setSelectedBroadcastEvent(null);
-        setIsTimelineSplit(false);
-    };
-
-    const handleLinechartToggle = show => {
-        if (show) {
-            setSelectedBroadcastEvent(null);
-            setIsTimelineSplit(true);
-        } else {
-            setIsTimelineSplit(false);
-        }
     };
 
     return (<MediaQuery minWidth={layout.fullSizeMinWidth}>{isFullSize => {
@@ -565,7 +553,6 @@ const GUIComponent = props => {
                                                 }}
                                             >
                                                 <DebugTimeline
-                                                    compact
                                                     onBroadcastClick={openInspectBroadcast}
                                                 />
                                             </Box>
@@ -620,7 +607,6 @@ const GUIComponent = props => {
                                                         })}
                                                     >
                                                         <GraphContainer
-                                                            compact
                                                             onClose={showCode}
                                                         />
                                                     </div>}
@@ -663,21 +649,14 @@ const GUIComponent = props => {
                                         {timelineTabVisible ?
                                             <Box className={styles.splitTimelineContainer}>
                                                 <Box className={styles.timelineTop}>
-                                                    <TimelineTab vm={vm} onBroadcastClick={handleBroadcastClick} onLinechartToggle={handleLinechartToggle} isTimelineSplit={isTimelineSplit} />
+                                                    <TimelineTab onBroadcastClick={handleBroadcastClick} />
                                                 </Box>
-                                                {isTimelineSplit && (
+                                                {selectedBroadcastEvent && (
                                                     <Box className={styles.timelineBottom}>
-                                                        {selectedBroadcastEvent ? (
-                                                            <BroadcastFlowchart
-                                                                broadcastEvent={selectedBroadcastEvent}
-                                                                onClose={handleBroadcastClose}
-                                                            />
-                                                        ) : (
-                                                            <GraphContainer
-                                                                onClose={() => handleLinechartToggle(false)}
-                                                            />
-                                                        )
-                                                        }
+                                                        <BroadcastFlowchart
+                                                            broadcastEvent={selectedBroadcastEvent}
+                                                            onClose={handleBroadcastClose}
+                                                        />
                                                     </Box>
                                                 )}
                                             </Box>

@@ -5,7 +5,7 @@ import LineChart from '../linechart/linechart.jsx';
 import Gradient from '../gradient/gradient.jsx';
 import styles from './graph-container.css';
 
-const GraphContainer = ({ editingTarget, context, onClose, compact }) => {
+const GraphContainer = ({ editingTarget, context, onClose }) => {
     const [activeView, setActiveView] = useState('linechart'); // 'linechart' or 'gradient'
     const [selectedVariables, setSelectedVariables] = useState(new Set());
     const [availableVariables, setAvailableVariables] = useState(['size', 'x', 'y', 'direction', 'visible']);
@@ -63,7 +63,7 @@ const GraphContainer = ({ editingTarget, context, onClose, compact }) => {
     };
 
     return (
-        <div className={`${styles.graphContainer} ${compact ? styles.compact : ''}`}>
+        <div className={styles.graphContainer}>
             <div className={styles.header}>
                 <div className={styles.headerLeft}>
                     <div className={styles.controls}>
@@ -124,7 +124,6 @@ const GraphContainer = ({ editingTarget, context, onClose, compact }) => {
 };
 
 GraphContainer.propTypes = {
-    compact: PropTypes.bool,
     editingTarget: PropTypes.string,
     // eslint-disable-next-line react/forbid-prop-types
     context: PropTypes.object,

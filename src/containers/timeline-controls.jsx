@@ -1,32 +1,22 @@
 import React from 'react';
 import PropTypes from 'prop-types';
-import {defineMessages, injectIntl, intlShape} from 'react-intl';
+import {injectIntl, intlShape} from 'react-intl';
 import {connect} from 'react-redux';
 import {locateActiveBullet, zoomIn, zoomOut, zoomReset} from '../reducers/time-slider';
+import messages from '../lib/timeline-control-messages';
 import styles from '../components/timeline/timeline.css';
 import zoomInIcon from '../components/timeline/zoom-in.png';
 import zoomOutIcon from '../components/timeline/zoom-out.png';
 import zoomResetIcon from '../components/timeline/zoom-reset.png';
 import locateIcon from '../components/timeline/targeting.png';
 
-const messages = defineMessages({
-    zoomOut: {id: 'gui.timeline.zoomOut', defaultMessage: 'Zoom out', description: 'Zoom out on the timeline'},
-    zoomIn: {id: 'gui.timeline.zoomIn', defaultMessage: 'Zoom in', description: 'Zoom in on the timeline'},
-    zoomReset: {id: 'gui.timeline.zoomReset', defaultMessage: 'Reset zoom', description: 'Reset the timeline zoom'},
-    locate: {
-        id: 'gui.timeline.locate',
-        defaultMessage: 'Go to current marker',
-        description: 'Locate the current timeline marker'
-    }
-});
-
 /**
- * Render localized timeline navigation controls.
- * @param {object} props Layout, messages and action callbacks.
- * @returns {React.ReactNode} The navigation buttons.
+ * Render the standard timeline's floating navigation controls.
+ * @param {object} props Localized messages and action callbacks.
+ * @returns {React.ReactNode} The standard timeline buttons.
  */
-const TimelineControls = ({compact, intl, onZoomIn, onZoomOut, onResetZoom, onLocateActiveBullet}) => (
-    <div className={compact ? styles.compactControls : ''}>
+const TimelineControls = ({intl, onZoomIn, onZoomOut, onResetZoom, onLocateActiveBullet}) => (
+    <div>
         {[
             [messages.zoomOut, zoomOutIcon, styles.zoomOutButton, onZoomOut],
             [messages.zoomIn, zoomInIcon, styles.zoomInButton, onZoomIn],
@@ -36,7 +26,7 @@ const TimelineControls = ({compact, intl, onZoomIn, onZoomOut, onResetZoom, onLo
             <button
                 key={message.id}
                 aria-label={intl.formatMessage(message)}
-                className={compact ? styles.compactButton : `${styles.floatButton} ${position}`}
+                className={`${styles.floatButton} ${position}`}
                 title={intl.formatMessage(message)}
                 type="button"
                 onClick={handler}
@@ -52,7 +42,6 @@ const TimelineControls = ({compact, intl, onZoomIn, onZoomOut, onResetZoom, onLo
 );
 
 TimelineControls.propTypes = {
-    compact: PropTypes.bool,
     intl: intlShape.isRequired,
     onZoomIn: PropTypes.func.isRequired,
     onZoomOut: PropTypes.func.isRequired,

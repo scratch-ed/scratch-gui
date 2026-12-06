@@ -7,14 +7,14 @@ import {EVENT_INFO} from './constants.ts';
 import styles from './debug-timeline.css';
 import Category from './category.jsx';
 import PropTypes from 'prop-types';
-import {locateActiveBullet, setTimeFrame, setVisibleKeys} from '../../reducers/time-slider';
+import {locateDebugBullet, setTimeFrame, setVisibleKeys} from '../../reducers/time-slider';
 import EventsBarRow from './events-bar-row.jsx';
 import GridProvider from './grid-provider.jsx';
 import VM from "scratch-vm";
 import {getNonWaitActivityRanges, hasNonWaitActivity} from './timeline-utils.js';
 import {getKeyHolds, getKeyLanes, getKeyRecordingEnd, prepareKeyHoldDisplay} from './key-holds.js';
 import KeySelector from './key-selector.jsx';
-import TimelineControls from '../../containers/timeline-controls.jsx';
+import DebugTimelineControls from '../../containers/debug-timeline-controls.jsx';
 
 const getActiveTargetName = (editingTarget, sprites, stage) => {
     if (editingTarget === stage.id) {
@@ -167,7 +167,7 @@ const createBroadcastEventMap = (events, target) => {
 
 const DebugTimeline = ({
     vm, paused, activeThreads, zoomLevel, timeFrame, editingTarget, sprites, stage, timestamps, events,
-    locateActive, setFrame, onLocateActiveBullet, onBroadcastClick, visibleKeys, onSetVisibleKeys, compact
+    locateActive, setFrame, onLocateActiveBullet, onBroadcastClick, visibleKeys, onSetVisibleKeys
 }) => {
     const activeTargetName = getActiveTargetName(editingTarget, sprites, stage);
     const categories = getCategories(activeThreads, events !== null && events.length > 0);
@@ -238,7 +238,7 @@ const DebugTimeline = ({
 
     return (
         <div
-            className={`${styles.timelineContainer} ${compact ? styles.compactTimeline : ''}`}
+            className={styles.timelineContainer}
             ref={rulerIndicatorRef}
         >
             <div className={styles.timelineControls}>
@@ -250,7 +250,7 @@ const DebugTimeline = ({
                     showSeparate={showSeparate}
                     onShowSeparateChange={handleShowSeparateChange}
                 />
-                {compact && <TimelineControls compact />}
+                <DebugTimelineControls />
             </div>
             <div className={styles.scrollDetails}>
                 <div className={styles.content}>
@@ -290,7 +290,6 @@ const DebugTimeline = ({
                                         {lanes.map(lane => (
                                             <Row
                                                 key={`key-${lane.key}`}
-                                                compact
                                                 id={`key-${lane.key}`}
                                             >
                                                 <EventsBarRow
@@ -334,7 +333,6 @@ const DebugTimeline = ({
 };
 
 DebugTimeline.propTypes = {
-    compact: PropTypes.bool,
     vm: PropTypes.instanceOf(VM).isRequired,
     paused: PropTypes.bool,
     activeThreads: PropTypes.instanceOf(Map).isRequired,
@@ -367,14 +365,14 @@ const mapStateToProps = state => ({
     timestamps: state.scratchGui.timeSlider.timestamps,
     events: state.scratchGui.timeSlider.events,
     visibleKeys: state.scratchGui.timeSlider.visibleKeys,
-    zoomLevel: state.scratchGui.timeSlider.zoomLevel,
-    locateActive: state.scratchGui.timeSlider.locateActiveBullet,
+    zoomLevel: state.scratchGui.timeSlider.debugZoomLevel,
+    locateActive: state.scratchGui.timeSlider.locateDebugBullet,
 });
 
 const mapDispatchToProps = dispatch => ({
     onSetVisibleKeys: keys => dispatch(setVisibleKeys(keys)),
     setFrame: timeFrame => dispatch(setTimeFrame(timeFrame)),
-    onLocateActiveBullet: locate => dispatch(locateActiveBullet(locate))
+    onLocateActiveBullet: locate => dispatch(locateDebugBullet(locate))
 });
 
 export default connect(mapStateToProps, mapDispatchToProps)(DebugTimeline);
