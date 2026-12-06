@@ -1,5 +1,7 @@
 $ruler-height: 32px;
 $row-gap: 4px;
+$event-icon-size: 16px;
+$event-marker-size: 20px;
 
 .flex-row {
     display: flex;
@@ -480,9 +482,11 @@ $row-gap: 4px;
 .event-key-data {
     position: absolute;
     top: 50%;
-    left: 25%;
+    left: 50%;
     color: white;
-    transform: translate(20%, -50%);
+    font-size: 8px;
+    line-height: 1;
+    transform: translate(-50%, -50%);
 }
 
 .icon-container {
@@ -495,9 +499,18 @@ $row-gap: 4px;
 }
 
 .event-icon {
-    width: 25px;
-    height: 25px;
+    width: $event-icon-size;
+    height: $event-icon-size;
     user-select: none
+}
+
+.event-icon-container {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    width: $event-marker-size;
+    height: $event-marker-size;
+    border-radius: 50%;
 }
 
 .category-item-color {

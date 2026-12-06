@@ -4,6 +4,7 @@ import styles from "../timeline/timeline.css";
 import Icon from "./icon.jsx";
 import ReactTooltip from "react-tooltip";
 import TooltipContents from "../timeline/tooltip.jsx";
+import debugStyles from './debug-timeline.css';
 
 const Event = ({
     index,
@@ -35,7 +36,7 @@ const Event = ({
                 }}
             >
                 <div
-                    className={styles.eventIconContainer}
+                    className={debugStyles.eventIconContainer}
                     style={{backgroundColor: backgroundColor}}
                 >
                     <Icon

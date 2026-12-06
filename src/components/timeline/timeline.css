@@ -266,17 +266,6 @@ $arrow-rounding: 0.125rem;
     content: "+";
 }
 
-.event-icon-container {
-    display: flex;
-    justify-content: center;
-    align-items: center;
-
-    width: 35px;
-    height: 35px;
-
-    border-radius: 50%;
-}
-
 .floatButton {
     position: absolute;
     right: 1.5rem;
