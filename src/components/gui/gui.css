@@ -72,12 +72,23 @@
     flex-direction: column;
 }
 
-.tab-list {
-    height: $stage-menu-height;
-    width: 250px; /* Match width of the toolbox */
+.tab-bar {
     display: flex;
     align-items: flex-end;
     flex-shrink: 0;
+    min-width: 0;
+}
+
+.tab-list {
+    height: $stage-menu-height;
+    width: max-content;
+    display: flex;
+    align-items: flex-end;
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
 
     font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
     font-weight: 500;
@@ -86,6 +97,44 @@
     /* Overrides for react-tabs styling */
     margin: 0 !important;
     border-bottom: 0 !important;
+}
+
+.tab-list::-webkit-scrollbar {
+    display: none;
+}
+
+.inspect-view-controls {
+    display: flex;
+    align-items: center;
+    flex: none;
+    gap: 0.25rem;
+    margin-inline-start: auto;
+    padding: 0 0.5rem 0.35rem;
+}
+
+.inspect-view-button {
+    padding: 0.25rem 0.5rem;
+    border: 1px solid $ui-black-transparent;
+    border-radius: 0.25rem;
+    background: $ui-tertiary;
+    color: $text-primary;
+    font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+    font-size: 0.75rem;
+    cursor: pointer;
+}
+
+.inspect-view-button-selected {
+    background: $ui-white;
+    color: $looks-secondary;
+}
+
+.inspect-view-button:not(.inspect-view-button-selected):not(:disabled):hover {
+    background-color: $ui-primary;
+}
+
+.inspect-view-button:disabled {
+    opacity: 0.5;
+    cursor: default;
 }
 
 .tab {
@@ -213,6 +262,47 @@
     position: relative;
     min-width: 0;
     min-height: 0;
+}
+
+.inspect-surface {
+    position: absolute;
+    top: 0;
+    right: 0;
+    z-index: 40;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    background: $ui-white;
+    border: 1px solid $ui-black-transparent;
+}
+
+[dir="rtl"] .inspect-surface {
+    left: 0;
+}
+
+.inspect-surface-hidden,
+.inspect-graph-hidden {
+    visibility: hidden;
+    pointer-events: none;
+}
+
+.inspect-visual-controls {
+    display: flex;
+    flex: none;
+    gap: 0.25rem;
+    padding: 0.35rem 0.5rem;
+}
+
+.inspect-content {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+}
+
+.inspect-graph {
+    position: absolute;
+    inset: 0;
 }
 
 .code-timeline {

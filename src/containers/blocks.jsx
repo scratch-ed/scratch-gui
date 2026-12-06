@@ -58,6 +58,7 @@ class Blocks extends React.Component {
             'detachVM',
             'getToolboxXML',
             'handleCategorySelected',
+            'handleToolboxCategoryActivation',
             'handleConnectionModalStart',
             'handleDrop',
             'handleStatusButtonUpdate',
@@ -112,6 +113,12 @@ class Blocks extends React.Component {
             {rtl: this.props.isRtl, toolbox: this.props.toolboxXML, colours: getColorsForTheme(this.props.theme)}
         );
         this.workspace = this.ScratchBlocks.inject(this.blocks, workspaceConfig);
+        const toolbox = this.workspace.getToolbox();
+        this.toolboxElement = toolbox && toolbox.HtmlDiv;
+        if (this.toolboxElement) {
+            this.toolboxElement.addEventListener('mouseup', this.handleToolboxCategoryActivation);
+            this.toolboxElement.addEventListener('touchend', this.handleToolboxCategoryActivation);
+        }
         if (this.props.getTimelineRect) {
             reserveTimelineSpace(this.workspace, this.props.getTimelineRect);
         }
@@ -207,12 +214,28 @@ class Blocks extends React.Component {
     }
     componentWillUnmount () {
         window.removeEventListener('resize', this.reportCategoryWidth);
+        if (this.toolboxElement) {
+            this.toolboxElement.removeEventListener('mouseup', this.handleToolboxCategoryActivation);
+            this.toolboxElement.removeEventListener('touchend', this.handleToolboxCategoryActivation);
+        }
         this.detachVM();
         this.workspace.dispose();
         clearTimeout(this.toolboxUpdateTimeout);
 
         // Clear the flyout blocks so that they can be recreated on mount.
         this.props.vm.clearFlyoutBlocks();
+    }
+    /**
+     * Notify the parent when a user activates a toolbox category.
+     * @param {Event} event Toolbox mouse or touch event.
+     * @returns {void} Leaves Blockly's own category handling unchanged.
+     */
+    handleToolboxCategoryActivation (event) {
+        if (event.type === 'mouseup' && event.button !== 0) return;
+        if (event.target.closest('.scratchCategoryMenuItem') && !this.workspace.isDragging() &&
+            this.props.onToolboxCategoryActivation) {
+            this.props.onToolboxCategoryActivation();
+        }
     }
     /**
      * Report the category column width to the Code layout.
@@ -634,6 +657,7 @@ class Blocks extends React.Component {
             workspaceMetrics,
             getTimelineRect,
             onWorkspaceReady,
+            onToolboxCategoryActivation,
             ...props
         } = this.props;
         /* eslint-enable no-unused-vars */
@@ -681,6 +705,7 @@ class Blocks extends React.Component {
 Blocks.propTypes = {
     getTimelineRect: PropTypes.func,
     onWorkspaceReady: PropTypes.func,
+    onToolboxCategoryActivation: PropTypes.func,
     anyModalVisible: PropTypes.bool,
     canUseCloud: PropTypes.bool,
     customProceduresVisible: PropTypes.bool,
