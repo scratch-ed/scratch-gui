@@ -66,7 +66,7 @@ let isRendererSupported = null;
 const GUIComponent = props => {
     const [isTimelineSplit, setIsTimelineSplit] = useState(false);
     const [selectedBroadcastEvent, setSelectedBroadcastEvent] = useState(null);
-    const [toolboxWidth, setToolboxWidth] = useState(null);
+    const [categoryWidth, setCategoryWidth] = useState(null);
     const stageColumnRef = useRef(null);
     const timelineRef = useRef(null);
     const blocksWrapperRef = useRef(null);
@@ -175,7 +175,7 @@ const GUIComponent = props => {
         observer.observe(blocksWrapperRef.current);
         if (timelineRef.current) observer.observe(timelineRef.current);
         return () => observer.disconnect();
-    }, [showCodeTimeline, toolboxWidth, blocksTabVisible, isPlayerOnly]);
+    }, [showCodeTimeline, categoryWidth, blocksTabVisible, isPlayerOnly]);
     if (children) {
         return <Box {...componentProps}>{children}</Box>;
     }
@@ -417,7 +417,7 @@ const GUIComponent = props => {
                                             grow={1}
                                             getTimelineRect={getTimelineRect}
                                             isVisible={blocksTabVisible}
-                                            onWorkspaceReady={setToolboxWidth}
+                                            onWorkspaceReady={setCategoryWidth}
                                             options={{
                                                 media: `${basePath}static/${themeMap[theme].blocksMediaFolder}/`
                                             }}
@@ -426,13 +426,13 @@ const GUIComponent = props => {
                                             vm={vm}
                                         />
                                         {/* DebugTimeline in the Code tab */}
-                                        {showCodeTimeline && toolboxWidth !== null &&
+                                        {showCodeTimeline && categoryWidth !== null &&
                                             <Box
                                                 className={styles.codeTimeline}
                                                 componentRef={setTimelineRef}
                                                 style={{
                                                     height: codeTimelineHeight,
-                                                    [isRtl ? 'right' : 'left']: toolboxWidth
+                                                    [isRtl ? 'right' : 'left']: categoryWidth
                                                 }}
                                             >
                                                 <DebugTimeline compact />

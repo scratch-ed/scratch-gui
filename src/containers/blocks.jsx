@@ -79,7 +79,7 @@ class Blocks extends React.Component {
             'onVisualReport',
             'onWorkspaceUpdate',
             'onWorkspaceMetricsChange',
-            'reportToolboxWidth',
+            'reportCategoryWidth',
             'setBlocks',
             'setLocale'
         ]);
@@ -115,8 +115,8 @@ class Blocks extends React.Component {
         if (this.props.getTimelineRect) {
             reserveTimelineSpace(this.workspace, this.props.getTimelineRect);
         }
-        this.reportToolboxWidth();
-        window.addEventListener('resize', this.reportToolboxWidth);
+        this.reportCategoryWidth();
+        window.addEventListener('resize', this.reportCategoryWidth);
 
         // Register buttons under new callback keys for creating variables,
         // lists, and procedures from extensions.
@@ -206,7 +206,7 @@ class Blocks extends React.Component {
         }
     }
     componentWillUnmount () {
-        window.removeEventListener('resize', this.reportToolboxWidth);
+        window.removeEventListener('resize', this.reportCategoryWidth);
         this.detachVM();
         this.workspace.dispose();
         clearTimeout(this.toolboxUpdateTimeout);
@@ -215,12 +215,18 @@ class Blocks extends React.Component {
         this.props.vm.clearFlyoutBlocks();
     }
     /**
-     * Report the current toolbox and palette width to the Code layout.
+     * Report the category column width to the Code layout.
      * @returns {void} Updates the parent when a callback is provided.
      */
-    reportToolboxWidth () {
-        if (this.props.onWorkspaceReady && this.workspace.getToolbox()) {
-            this.props.onWorkspaceReady(this.workspace.getToolbox().getWidth());
+    reportCategoryWidth () {
+        const toolbox = this.workspace.getToolbox();
+        const flyout = this.workspace.getFlyout();
+        if (this.props.onWorkspaceReady && toolbox && flyout) {
+            const injectionDiv = this.workspace.getParentSvg().parentNode;
+            const border = window.getComputedStyle(injectionDiv)[
+                this.props.isRtl ? 'borderRightWidth' : 'borderLeftWidth'
+            ];
+            this.props.onWorkspaceReady(toolbox.getWidth() - flyout.getWidth() + parseFloat(border));
         }
     }
     overrideBlocklyMethods () {
@@ -279,7 +285,7 @@ class Blocks extends React.Component {
         const categoryId = this.workspace.toolbox_.getSelectedCategoryId();
         const offset = this.workspace.toolbox_.getCategoryScrollOffset();
         this.workspace.updateToolbox(this.props.toolboxXML);
-        this.reportToolboxWidth();
+        this.reportCategoryWidth();
         this._renderedToolboxXML = this.props.toolboxXML;
 
         // In order to catch any changes that mutate the toolbox during "normal runtime"

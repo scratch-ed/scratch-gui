@@ -1,6 +1,6 @@
 import reserveTimelineSpace from '../../src/lib/code-timeline-workspace';
 
-test('reserves the panel for workspace metrics while the flyout remains full height', () => {
+test('reserves the panel for workspace and flyout metrics', () => {
     const svg = {cachedHeight_: 600};
     let panel = {left: 300, right: 800, top: 400, bottom: 600, height: 200};
     let flyoutHeight;
@@ -18,7 +18,7 @@ test('reserves the panel for workspace metrics while the flyout remains full hei
     expect(workspace.getMetrics().viewHeight).toBe(400);
     expect(svg.cachedHeight_).toBe(600);
     flyout.position();
-    expect(flyoutHeight).toBe(600);
+    expect(flyoutHeight).toBe(400);
     expect(workspace.isInsideBlocksArea({clientX: 400, clientY: 500})).toBe(false);
     expect(workspace.isInsideBlocksArea({clientX: 200, clientY: 500})).toBe(true);
     panel = {left: 0, right: 500, top: 400, bottom: 600, height: 200};
