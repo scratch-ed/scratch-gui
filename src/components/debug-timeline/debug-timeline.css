@@ -1,7 +1,7 @@
 $ruler-height: 32px;
 $row-gap: 4px;
-$event-icon-size: 16px;
-$event-marker-size: 20px;
+$event-icon-size: 14px;
+$event-marker-size: 19px;
 
 .flex-row {
     display: flex;
