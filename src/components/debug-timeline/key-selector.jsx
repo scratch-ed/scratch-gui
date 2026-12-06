@@ -40,7 +40,7 @@ const KeySelector = ({
             ref={selectorRef}
         >
             <summary className={styles.keySelectorButton}>
-                {selectedKeys.includes('any') ? 'Keys: any' : `Keys: ${selectedKeys.length} selected`}
+                {selectedKeys.includes('any') ? 'Keys: any' : `Keys: ${selectedKeys.length}`}
             </summary>
             <div className={styles.keySelectorPopup}>
                 <div className={styles.keySelectorSpecial}>
