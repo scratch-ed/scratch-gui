@@ -4,17 +4,25 @@ import {BAR_WIDTH, SUB_BAR_NUM} from './constants.ts';
 import {getCompressedPlotPosition} from './helpers.ts';
 import styles from './debug-timeline.css';
 
+/**
+ * Format a recorded millisecond timestamp for the seconds-based ruler.
+ * @param {number} timestamp Timestamp in milliseconds.
+ * @returns {string} Timestamp in seconds with two decimal places.
+ */
+const formatRulerTime = timestamp => `${(timestamp / 1000).toFixed(2)}s`;
+
 const EmptyRulerBar = ({startTick}) => (
     <div
         className={styles.rulerBar}
         style={{width: `${BAR_WIDTH}px`}}
     >
-        <div className={`${styles.rulerBarLabel} select-none`}>
-            {Math.round(startTick * 100) / 100}
+        <div
+            className={`${styles.rulerBarLabel} select-none`}
+            title={`${startTick} ms`}
+        >
+            {formatRulerTime(startTick)}
         </div>
-        <div className={`${styles.rulerSubbarContainer} ${styles.rulerEmptyBody}`}>
-            <p>{'...'}</p>
-        </div>
+        <div className={`${styles.rulerSubbarContainer} ${styles.rulerEmptyBody}`}></div>
     </div>
 );
 
@@ -42,8 +50,11 @@ const RulerBar = ({barNumber, isLastBar}) => (
         className={`${styles.rulerBar} ${isLastBar ? styles.rulerBarLast : ''}`}
         style={{width: `${BAR_WIDTH}px`}}
     >
-        <div className={`${styles.rulerBarLabel} select-none`}>
-            {Math.round(barNumber * 100) / 100}
+        <div
+            className={`${styles.rulerBarLabel} select-none`}
+            title={`${barNumber} ms`}
+        >
+            {formatRulerTime(barNumber)}
         </div>
         <div className={styles.rulerSubbarContainer}>
             {Array.from({length: SUB_BAR_NUM}).map((_, j) => (
