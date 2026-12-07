@@ -1,7 +1,7 @@
 import React from 'react';
 import {shallow} from 'enzyme';
 import VM from 'scratch-vm';
-import ConnectedDebugTimeline from '../../src/components/debug-timeline/debug-timeline.jsx';
+import {DebugTimeline} from '../../src/components/debug-timeline/debug-timeline.jsx';
 import Category from '../../src/components/debug-timeline/category.jsx';
 import EventsBarRow from '../../src/components/debug-timeline/events-bar-row.jsx';
 import KeySelector from '../../src/components/debug-timeline/key-selector.jsx';
@@ -39,15 +39,12 @@ test('filters red-only lanes and combines or separates visible key holds', () =>
         transition('B', true, 4, 40), reaction('B', 4, [], 40),
         {type: 'click', data: {}, sprites: [], begin: 50}
     ];
-    const DebugTimeline = ConnectedDebugTimeline.WrappedComponent;
     const props = {
         vm: new VM(),
         activeThreads: new Map(),
         zoomLevel: 1,
         timeFrame: 0,
-        editingTarget: 'sprite',
-        sprites: {sprite: {name: 'Sprite'}},
-        stage: {id: 'stage', name: 'Stage'},
+        activeTargetName: 'Sprite',
         timestamps: [0, 100],
         events: events,
         visibleKeys: ['any'],
@@ -83,11 +80,10 @@ test('filters red-only lanes and combines or separates visible key holds', () =>
     expect(timeline.find(EventsBarRow).prop('events')).toContain(events[1]);
     timeline.find(KeySelector).prop('onShowSeparateChange')({target: {checked: true}});
     timeline.setProps({
-        editingTarget: 'other',
-        sprites: {sprite: {name: 'Sprite'}, other: {name: 'Other'}}
+        activeTargetName: 'Other'
     });
     expect(timeline.find(EventsBarRow)).toHaveLength(1);
-    timeline.setProps({editingTarget: 'sprite'});
+    timeline.setProps({activeTargetName: 'Sprite'});
     timeline.find(KeySelector).prop('onShowRedHoldsChange')({target: {checked: true}});
     expect(timeline.find(EventsBarRow).at(2)
         .prop('holds')).toHaveLength(1);
@@ -104,14 +100,12 @@ test('retains a key lane containing green holds when red holds for that key are 
         transition('A', true, 4, 30), reaction('A', 4, ['Sprite'], 30),
         transition('A', true, 5, 40), transition('A', false, 6, 50)
     ];
-    const timeline = shallow(<ConnectedDebugTimeline.WrappedComponent
+    const timeline = shallow(<DebugTimeline
         vm={new VM()}
         activeThreads={new Map()}
         zoomLevel={1}
         timeFrame={0}
-        editingTarget="sprite"
-        sprites={{sprite: {name: 'Sprite'}}}
-        stage={{id: 'stage', name: 'Stage'}}
+        activeTargetName="Sprite"
         timestamps={[0, 100]}
         events={events}
         visibleKeys={['any']}
