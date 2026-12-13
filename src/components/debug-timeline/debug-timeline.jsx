@@ -16,6 +16,7 @@ import {getKeyHolds, getKeyLanes, getKeyRecordingEnd, prepareKeyHoldDisplay} fro
 import KeySelector from './key-selector.jsx';
 import DebugTimelineControls from '../../containers/debug-timeline-controls.jsx';
 import {areProjectThreadsWaiting, hasProjectThreads} from '../../lib/timeline-wait.js';
+import {addBlockSections} from './block-sections.js';
 
 // Interval constants for refreshing the timeline and checking waiting threads.
 const REFRESH_INTERVAL = 30000;
@@ -163,7 +164,7 @@ const createBroadcastEventMap = (events, target) => {
 };
 
 const DebugTimeline = ({
-    vm, paused, activeThreads, zoomLevel, timeFrame, activeTargetName, timestamps, events,
+    vm, theme, paused, activeThreads, zoomLevel, timeFrame, activeTargetName, timestamps, events,
     locateActive, setFrame, onLocateActiveBullet, onBroadcastClick, visibleKeys, onSetVisibleKeys,
     minimized, onToggleMinimized
 }) => {
@@ -185,11 +186,22 @@ const DebugTimeline = ({
         return map;
     }, {});
 
+    /**
+     * Set the frame range for the timeline.
+     * @param {number} start The start timestamp.
+     * @param {number} end The end timestamp.
+     * @returns {void} Updates the frame range for the timeline.
+     */
     const setFrameRange = (start, end) => {
         if (!paused) {
             vm.runtime.pause();
         }
         const index1 = timestampToIndex[start];
+        // If the end timestamp is less than or equal to the start timestamp, we only need to set the frame to the start index.
+        if (end <= start) {
+            setFrame(index1);
+            return;
+        }
         const index2 = timestampToIndex[end] ? timestampToIndex[end] : timestamps.length - 1;
         if (timeFrame < index1 || timeFrame >= index2) {
             setFrame(index1);
@@ -322,6 +334,8 @@ const DebugTimeline = ({
                                                 lastTimestamp={timestamps ? timestamps[timestamps.length - 1] : 0}
                                                 tickSize={tickSize}
                                                 isGap={isGap}
+                                                theme={theme}
+                                                vm={vm}
                                                 onSelectBar={setFrameRange}
                                             />
                                         </Row>
@@ -338,6 +352,7 @@ const DebugTimeline = ({
 
 DebugTimeline.propTypes = {
     vm: PropTypes.instanceOf(VM).isRequired,
+    theme: PropTypes.string,
     paused: PropTypes.bool,
     activeThreads: PropTypes.instanceOf(Map).isRequired,
     timeFrame: PropTypes.number,
@@ -362,22 +377,29 @@ const MemoizedDebugTimeline = React.memo(DebugTimeline);
  * @param {object} props The latest connected debugger state.
  * @returns {object} An independent display snapshot.
  */
-const snapshotTimeline = props => ({
-    activeThreads: new Map(Array.from(props.activeThreads, ([id, thread]) => [
+const snapshotTimeline = props => {
+    const activeThreads = new Map(Array.from(props.activeThreads, ([id, thread]) => [
         id,
         {
             ...thread,
             periods: thread.periods.map(period => ({
                 ...period,
+                blockSections: [],
                 waitPeriods: (period.waitPeriods || []).map(wait => ({...wait}))
             }))
         }
-    ])),
-    timestamps: props.timestamps,
-    events: props.events,
-    timeFrame: props.timeFrame,
-    activeTargetName: props.activeTargetName
-});
+    ]));
+    const target = props.vm.runtime.getTargetById(props.editingTarget);
+    const snapshots = props.context && props.context.log ? props.context.log.snapshots : [];
+    addBlockSections(activeThreads, snapshots, props.editingTarget, target);
+    return {
+        activeThreads: activeThreads,
+        timestamps: props.timestamps,
+        events: props.events,
+        timeFrame: props.timeFrame,
+        activeTargetName: props.activeTargetName
+    };
+};
 
 /**
  * Keep recording updates separate from the expensive debug timeline view.
@@ -520,6 +542,7 @@ class DebugTimelineController extends React.Component {
                 onToggleMinimized={this.props.onToggleMinimized}
                 paused={this.props.paused}
                 setFrame={this.props.setFrame}
+                theme={this.props.theme}
                 visibleKeys={this.props.visibleKeys}
                 vm={this.props.vm}
                 zoomLevel={this.props.zoomLevel}
@@ -539,6 +562,7 @@ DebugTimelineController.propTypes = {
 
 const mapStateToProps = state => ({
     vm: state.scratchGui.vm,
+    theme: state.scratchGui.theme.theme,
     paused: state.scratchGui.timeSlider.paused,
     activeThreads: state.scratchGui.timeSlider.activeThreads,
     timeFrame: state.scratchGui.timeSlider.timeFrame,

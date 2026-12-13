@@ -5,6 +5,34 @@ import {getCompressedPlotPosition} from './helpers.ts';
 import {getCompressedIntervals} from './gap-utils.js';
 import styles from './debug-timeline.css';
 import Event from './event.jsx';
+import {DEFAULT_THEME, getColorsForTheme} from '../../lib/themes';
+import VM from 'scratch-vm';
+
+/**
+ * Resolve a recorded opcode to the current Scratch palette color.
+ * @param {string} opcode The observed block opcode.
+ * @param {object} colors Current theme colors.
+ * @param {object} extensionColors Extension colors keyed by opcode.
+ * @returns {string} The block color, or a neutral color when unknown.
+ */
+const getBlockColor = (opcode, colors, extensionColors) => {
+    if (!opcode) return '#64748b';
+    const prefix = opcode.split('_')[0];
+    const categories = {
+        motion: 'motion',
+        looks: 'looks',
+        sound: 'sounds',
+        control: 'control',
+        event: 'event',
+        sensing: 'sensing',
+        operator: 'operators',
+        data: opcode.toLowerCase().includes('list') ? 'data_lists' : 'data',
+        procedures: 'more',
+        argument: 'more'
+    };
+    const category = categories[prefix];
+    return category ? colors[category].primary : (extensionColors[opcode] || '#64748b');
+};
 
 const formatWaitDuration = duration => {
     if (duration < 1000) {
@@ -18,7 +46,7 @@ const formatWaitDuration = duration => {
 const formatElapsedWaitDuration = duration => `${Math.round(duration / 1000)}s`;
 
 const getWaitLabel = (requestedDuration, elapsedDuration) => {
-    const durationText = requestedDuration === null || requestedDuration === undefined ?
+    const durationText = requestedDuration === null || typeof requestedDuration === 'undefined' ?
         formatElapsedWaitDuration(elapsedDuration) : formatWaitDuration(requestedDuration);
 
     return `WAIT ${durationText}`;
@@ -61,6 +89,8 @@ const ActiveBarElement = ({
     lastTimestamp,
     tickSize,
     isGap,
+    colors,
+    extensionColors,
     onSelectBar
 }) => {
     const end = activeThread.hasEnded ? activeThread.end : lastTimestamp;
@@ -68,8 +98,8 @@ const ActiveBarElement = ({
     const left = getCompressedPlotPosition(activeThread.start, timeTicks, tickSize);
     const width = getCompressedPlotPosition(end, timeTicks, tickSize) - left;
 
-    const colorClass = styles[EVENT_INFO[activeThread.topBlockName].color];
     const waitPeriods = activeThread.waitPeriods || [];
+    const blockSections = activeThread.blockSections || [];
 
     return (
         <div
@@ -77,6 +107,7 @@ const ActiveBarElement = ({
             style={{
                 left: `${left}px`,
                 width: `${width}px`,
+                minWidth: '1px',
                 height: `${TRACK_HEIGHT}px`
             }}
             title={`${activeThread.start}-${end}: ${activeThread.targetName} reacted on ${
@@ -84,9 +115,40 @@ const ActiveBarElement = ({
         >
             <div className={styles.trackBar}>
                 <div
-                    className={`${styles.trackBarContent} ${colorClass}`}
+                    className={styles.trackBarContent}
                     onClick={() => onSelectBar(activeThread.start, end)}
                 >
+                    {/* Render block sections within the active thread */}
+                    {blockSections.map((section, index) => {
+                        const sectionEnd = section.end === null ? end : Math.min(section.end, end);
+                        const sectionLeft = getCompressedPlotPosition(section.start, timeTicks, tickSize) - left;
+                        const sectionWidth = getCompressedPlotPosition(sectionEnd, timeTicks, tickSize) -
+                            getCompressedPlotPosition(section.start, timeTicks, tickSize);
+                        const label = section.opcode ?
+                            `${section.opcode}` : 'Unknown block';
+                        /** Select a block section when clicked */
+                        const selectSection = event => {
+                            event.stopPropagation();
+                            onSelectBar(section.start, sectionEnd);
+                        };
+                        /* eslint-disable react/jsx-no-bind */
+                        return (
+                            <button
+                                key={index}
+                                aria-label={`${label}, ${section.start}-${sectionEnd}ms`}
+                                className={styles.blockSection}
+                                style={{
+                                    left: `${sectionLeft}px`,
+                                    width: `${Math.max(1, sectionWidth)}px`,
+                                    backgroundColor: getBlockColor(section.opcode, colors, extensionColors)
+                                }}
+                                title={`${label}, observed ${section.start}-${sectionEnd}ms`}
+                                type="button"
+                                onClick={selectSection}
+                            />
+                        );
+                        /* eslint-enable react/jsx-no-bind */
+                    })}
                     {waitPeriods.map((period, index) => {
                         const waitEnd = period.end === null ? end : period.end;
                         const duration = Math.max(0, waitEnd - period.start);
@@ -128,7 +190,10 @@ const ActiveBarElement = ({
                                             title={waitTitle}
                                         >
                                             {segment === widestSegment && (
-                                                <span className={styles.waitMarker}>
+                                                <span
+                                                    className={styles.waitMarker}
+                                                    title={waitTitle}
+                                                >
                                                     {waitLabel}
                                                 </span>
                                             )}
@@ -151,6 +216,12 @@ ActiveBarElement.propTypes = {
         start: PropTypes.number.isRequired,
         end: PropTypes.number,
         hasEnded: PropTypes.bool.isRequired,
+        blockSections: PropTypes.arrayOf(PropTypes.shape({
+            start: PropTypes.number.isRequired,
+            end: PropTypes.number,
+            blockId: PropTypes.string,
+            opcode: PropTypes.string
+        })),
         waitPeriods: PropTypes.arrayOf(PropTypes.shape({
             start: PropTypes.number.isRequired,
             end: PropTypes.number,
@@ -161,6 +232,10 @@ ActiveBarElement.propTypes = {
     lastTimestamp: PropTypes.number.isRequired,
     tickSize: PropTypes.number.isRequired,
     isGap: PropTypes.func.isRequired,
+    colors: PropTypes.shape({
+        motion: PropTypes.shape({primary: PropTypes.string})
+    }).isRequired,
+    extensionColors: PropTypes.objectOf(PropTypes.string).isRequired,
     onSelectBar: PropTypes.func.isRequired
 };
 
@@ -197,9 +272,21 @@ const ActiveBarRow = ({
     lastTimestamp,
     tickSize,
     isGap,
+    theme,
+    vm,
     onSelectBar
-}) => (
-    periods.map((threadData, index) => (
+}) => {
+    const colors = getColorsForTheme(theme || DEFAULT_THEME);
+    const extensionColors = {};
+    if (vm) {
+        // Collect extension colors from the blocks JSON for the current theme
+        vm.runtime.getBlocksJSON().forEach(block => {
+            if (block && block.type && block.colour) {
+                extensionColors[block.type] = !theme || theme === DEFAULT_THEME ? block.colour : colors.pen.primary;
+            }
+        });
+    }
+    return periods.map((threadData, index) => (
         <div key={index}>
             <ActiveBarElement
                 key={`${threadId}-${index}-track`}
@@ -208,6 +295,8 @@ const ActiveBarRow = ({
                 lastTimestamp={lastTimestamp}
                 tickSize={tickSize}
                 isGap={isGap}
+                colors={colors}
+                extensionColors={extensionColors}
                 onSelectBar={onSelectBar}
             />
             {broadcastsSent.length > 0 &&
@@ -218,8 +307,8 @@ const ActiveBarRow = ({
                 />
             }
         </div>
-    ))
-);
+    ));
+};
 
 ActiveBarRow.propTypes = {
     threadId: PropTypes.string.isRequired,
@@ -229,6 +318,8 @@ ActiveBarRow.propTypes = {
     lastTimestamp: PropTypes.number.isRequired,
     tickSize: PropTypes.number.isRequired,
     isGap: PropTypes.func.isRequired,
+    theme: PropTypes.string,
+    vm: PropTypes.instanceOf(VM),
     onSelectBar: PropTypes.func.isRequired
 };
 

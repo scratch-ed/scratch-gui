@@ -406,10 +406,23 @@ $event-marker-size: 19px;
 
     width: 100%;
     height: 100%;
-    opacity: 0.75;
-
     border-radius: 0.375em;
-    background-color: #0f172a;
+    background-color: #64748b;
+}
+
+.block-section {
+    position: absolute;
+    top: 0;
+    height: 100%;
+    padding: 0;
+    border: 0;
+    border-left: 1px solid rgba(0, 0, 0, 0.65);
+    cursor: pointer;
+}
+
+.block-section:focus {
+    z-index: 2;
+    outline: 2px solid #0f172a;
 }
 
 .wait-bar-content {
@@ -417,8 +430,9 @@ $event-marker-size: 19px;
     top: 0;
     height: 100%;
     opacity: 1;
-    background-color: #ff8c42;
-    pointer-events: auto;
+    border-top: 1px dashed rgba(0, 0, 0, 0.6);
+    border-bottom: 1px dashed rgba(0, 0, 0, 0.6);
+    pointer-events: none;
 }
 
 .wait-marker {
