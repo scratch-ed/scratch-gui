@@ -45,7 +45,7 @@
 .controls {
     display: flex;
     flex-direction: column;
-    gap: 15px;
+    gap: 2px;
     flex: 1;
 }
 
@@ -59,7 +59,6 @@
     font-weight: 500;
     border-radius: 4px;
     transition: background-color 0.2s ease, color 0.2s ease;
-    margin-bottom: 15px;
     width: fit-content;
 }
 

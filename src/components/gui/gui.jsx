@@ -72,6 +72,11 @@ const messages = defineMessages({
         id: 'gui.inspect.broadcast',
         description: 'Show the selected broadcast diagram in the inspector',
         defaultMessage: 'Broadcast'
+    },
+    broadcastEmpty: {
+        id: 'gui.inspect.broadcastEmpty',
+        description: 'Instruction shown when no broadcast event is selected',
+        defaultMessage: 'Press {icon} in the timeline to see the broadcast of a signal'
     }
 });
 
@@ -231,18 +236,16 @@ const GUIComponent = props => {
         setInspectVisual('broadcast');
         setInspectOpen(true);
     }, []);
+    /** Clear the selected broadcast and restore focus if its diagram had focus. */
     const closeInspectBroadcast = useCallback(() => {
-        if (inspectSurfaceRef.current && inspectSurfaceRef.current.contains(document.activeElement)) {
-            const graphsTab = tabBarRef.current && tabBarRef.current.querySelectorAll('[role="tab"]')[GRAPHS_TAB_INDEX];
-            if (graphsTab) {
-                graphsTab.tabIndex = -1;
-                graphsTab.focus();
-            }
+        if (inspectVisual === 'broadcast' && inspectSurfaceRef.current &&
+            inspectSurfaceRef.current.contains(document.activeElement)) {
+            const broadcastTab = tabBarRef.current &&
+                tabBarRef.current.querySelectorAll('[role="tab"]')[BROADCAST_TAB_INDEX];
+            if (broadcastTab) broadcastTab.focus();
         }
         setInspectBroadcast(null);
-        setInspectGraphMounted(true);
-        setInspectVisual('graphs');
-    }, []);
+    }, [inspectVisual]);
 
     // Leave the Timeline tab when its debug session ends, even if test results keep it available.
     useLayoutEffect(() => {
@@ -453,10 +456,7 @@ const GUIComponent = props => {
                                             </Tab>
                                         )}
                                         {showVisualTabs && (
-                                            <Tab
-                                                className={tabClassNames.tab}
-                                                disabled={!inspectBroadcast}
-                                            >
+                                            <Tab className={tabClassNames.tab}>
                                                 <img
                                                     draggable={false}
                                                     src={broadcastIcon}
@@ -605,6 +605,24 @@ const GUIComponent = props => {
                                                             broadcastEvent={inspectBroadcast}
                                                             onClose={closeInspectBroadcast}
                                                         />
+                                                    )}
+                                                    {showCodeTimeline && inspectOpen &&
+                                                        inspectVisual === 'broadcast' && !inspectBroadcast && (
+                                                        <p className={styles.broadcastEmpty}>
+                                                            <FormattedMessage
+                                                                {...messages.broadcastEmpty}
+                                                                values={{
+                                                                    icon: (
+                                                                        <img
+                                                                            alt={intl.formatMessage(messages.broadcast)}
+                                                                            className={styles.broadcastEmptyIcon}
+                                                                            draggable={false}
+                                                                            src={broadcastIcon}
+                                                                        />
+                                                                    )
+                                                                }}
+                                                            />
+                                                        </p>
                                                     )}
                                                 </div>
                                             </div>
