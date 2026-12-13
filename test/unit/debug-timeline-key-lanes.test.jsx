@@ -47,6 +47,8 @@ test('filters red-only lanes and combines or separates visible key holds', () =>
         activeTargetName: 'Sprite',
         timestamps: [0, 100],
         events: events,
+        minimized: false,
+        onToggleMinimized: jest.fn(),
         visibleKeys: ['any'],
         onSetVisibleKeys: jest.fn()
     };
@@ -108,6 +110,8 @@ test('retains a key lane containing green holds when red holds for that key are 
         activeTargetName="Sprite"
         timestamps={[0, 100]}
         events={events}
+        minimized={false}
+        onToggleMinimized={jest.fn()}
         visibleKeys={['any']}
         onSetVisibleKeys={jest.fn()}
     />);

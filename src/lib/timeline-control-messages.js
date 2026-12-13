@@ -8,5 +8,15 @@ export default defineMessages({
         id: 'gui.timeline.locate',
         defaultMessage: 'Go to current marker',
         description: 'Locate the current timeline marker'
+    },
+    minimize: {
+        id: 'gui.debugTimeline.minimize',
+        defaultMessage: 'Minimize debug timeline',
+        description: 'Hide the debug timeline rows'
+    },
+    maximize: {
+        id: 'gui.debugTimeline.maximize',
+        defaultMessage: 'Expand debug timeline',
+        description: 'Show the debug timeline rows'
     }
 });

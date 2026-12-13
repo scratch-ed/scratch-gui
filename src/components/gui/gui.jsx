@@ -95,6 +95,8 @@ const GUIComponent = props => {
     const [inspectVisual, setInspectVisual] = useState('graphs');
     const [inspectBroadcast, setInspectBroadcast] = useState(null);
     const [inspectGraphMounted, setInspectGraphMounted] = useState(false);
+    const [timelineMinimized, setTimelineMinimized] = useState(false);
+    const [measuredTimelineHeight, setMeasuredTimelineHeight] = useState(null);
     const stageColumnRef = useRef(null);
     const timelineRef = useRef(null);
     const blocksWrapperRef = useRef(null);
@@ -204,6 +206,10 @@ const GUIComponent = props => {
     const getTimelineRect = useCallback(() => (
         timelineRef.current ? timelineRef.current.getBoundingClientRect() : null
     ), []);
+    /** Toggle the Code-page timeline between its full view and controls only. */
+    const toggleTimelineMinimized = useCallback(() => {
+        setTimelineMinimized(minimized => !minimized);
+    }, []);
     /** Return to the workspace and restore focus when leaving the inspector. */
     const showCode = useCallback(() => {
         if (inspectSurfaceRef.current && inspectSurfaceRef.current.contains(document.activeElement)) {
@@ -262,6 +268,7 @@ const GUIComponent = props => {
         const historyShrank = previousHistory && debugTimestamps.length &&
             (first > previousHistory.first || last < previousHistory.last);
         if (timeSliderMode !== TimeSliderMode.DEBUG) {
+            setTimelineMinimized(false);
             setInspectOpen(false);
             setInspectVisual('graphs');
             setInspectBroadcast(null);
@@ -278,14 +285,20 @@ const GUIComponent = props => {
     }, [timeSliderMode, debugContext, debugEvents, debugTimestamps, inspectBroadcast, closeInspectBroadcast]);
     useLayoutEffect(() => {
         if (!blocksTabVisible || isPlayerOnly) return;
-        const resize = () => window.dispatchEvent(new Event('resize'));
+        const resize = () => {
+            if (timelineRef.current) {
+                setMeasuredTimelineHeight(timelineRef.current.getBoundingClientRect().height);
+            }
+            window.dispatchEvent(new Event('resize'));
+        };
         resize();
         if (typeof ResizeObserver === 'undefined' || !blocksWrapperRef.current) return;
         const observer = new ResizeObserver(resize);
         observer.observe(blocksWrapperRef.current);
         if (timelineRef.current) observer.observe(timelineRef.current);
         return () => observer.disconnect();
-    }, [showCodeTimeline, categoryWidth, blocksTabVisible, isPlayerOnly, inspectOpen]);
+    }, [showCodeTimeline, codeTimelineHeight, categoryWidth, blocksTabVisible, isPlayerOnly,
+        inspectOpen, timelineMinimized]);
     if (children) {
         return <Box {...componentProps}>{children}</Box>;
     }
@@ -567,12 +580,14 @@ const GUIComponent = props => {
                                                 className={styles.codeTimeline}
                                                 componentRef={setTimelineRef}
                                                 style={{
-                                                    height: codeTimelineHeight,
+                                                    height: timelineMinimized ? 'auto' : codeTimelineHeight,
                                                     [isRtl ? 'right' : 'left']: categoryWidth
                                                 }}
                                             >
                                                 <DebugTimeline
+                                                    minimized={timelineMinimized}
                                                     onBroadcastClick={openInspectBroadcast}
+                                                    onToggleMinimized={toggleTimelineMinimized}
                                                 />
                                             </Box>
                                         }
@@ -584,7 +599,7 @@ const GUIComponent = props => {
                                                     [styles.inspectSurfaceHidden]: !showCodeTimeline || !inspectOpen
                                                 })}
                                                 style={{
-                                                    bottom: `min(50%, ${codeTimelineHeight || 0}px)`,
+                                                    bottom: `${measuredTimelineHeight || 0}px`,
                                                     [isRtl ? 'right' : 'left']: categoryWidth
                                                 }}
                                             >

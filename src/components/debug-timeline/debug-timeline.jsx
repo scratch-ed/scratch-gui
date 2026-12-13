@@ -18,7 +18,7 @@ import DebugTimelineControls from '../../containers/debug-timeline-controls.jsx'
 import {areProjectThreadsWaiting, hasProjectThreads} from '../../lib/timeline-wait.js';
 
 // Interval constants for refreshing the timeline and checking waiting threads.
-const REFRESH_INTERVAL = 500;
+const REFRESH_INTERVAL = 30000;
 const WAIT_CHECK_INTERVAL = 100;
 
 const getCategories = (activeThreads, hasEvents) => {
@@ -164,7 +164,8 @@ const createBroadcastEventMap = (events, target) => {
 
 const DebugTimeline = ({
     vm, paused, activeThreads, zoomLevel, timeFrame, activeTargetName, timestamps, events,
-    locateActive, setFrame, onLocateActiveBullet, onBroadcastClick, visibleKeys, onSetVisibleKeys
+    locateActive, setFrame, onLocateActiveBullet, onBroadcastClick, visibleKeys, onSetVisibleKeys,
+    minimized, onToggleMinimized
 }) => {
     const categories = getCategories(activeThreads, events !== null && events.length > 0);
     const [showRedHolds, setShowRedHolds] = useState(false);
@@ -210,7 +211,7 @@ const DebugTimeline = ({
 
     const rulerIndicatorRef = useRef(null);
     useEffect(() => {
-        if ((locateActive || timeFrame !== -1) && rulerIndicatorRef.current) {
+        if (!minimized && (locateActive || timeFrame !== -1) && rulerIndicatorRef.current) {
             const timer = setTimeout(() => {
                 const container = rulerIndicatorRef.current.querySelector(`.${styles.scrollDetails}`);
                 const rulerIndicator = rulerIndicatorRef.current.querySelector(`.${styles.rulerThumb}`);
@@ -230,7 +231,7 @@ const DebugTimeline = ({
 
             return () => clearTimeout(timer);
         }
-    }, [locateActive, timeFrame, onLocateActiveBullet]);
+    }, [locateActive, timeFrame, onLocateActiveBullet, minimized]);
 
     return (
         <div
@@ -246,9 +247,16 @@ const DebugTimeline = ({
                     showSeparate={showSeparate}
                     onShowSeparateChange={handleShowSeparateChange}
                 />
-                <DebugTimelineControls />
+                <DebugTimelineControls
+                    minimized={minimized}
+                    onToggleMinimized={onToggleMinimized}
+                />
             </div>
-            <div className={styles.scrollDetails}>
+            <div
+                className={styles.scrollDetails}
+                hidden={minimized}
+                id="debug-timeline-details"
+            >
                 <div className={styles.content}>
                     <div className={styles.debug}>
                         <div className={styles.categoryListContainer}>
@@ -341,6 +349,8 @@ DebugTimeline.propTypes = {
     locateActive: PropTypes.bool,
     onLocateActiveBullet: PropTypes.func,
     onBroadcastClick: PropTypes.func,
+    minimized: PropTypes.bool.isRequired,
+    onToggleMinimized: PropTypes.func.isRequired,
     visibleKeys: PropTypes.arrayOf(PropTypes.string).isRequired,
     onSetVisibleKeys: PropTypes.func.isRequired
 };
@@ -503,9 +513,11 @@ class DebugTimelineController extends React.Component {
             <MemoizedDebugTimeline
                 {...display}
                 locateActive={this.props.locateActive}
+                minimized={this.props.minimized}
                 onBroadcastClick={this.props.onBroadcastClick}
                 onLocateActiveBullet={this.props.onLocateActiveBullet}
                 onSetVisibleKeys={this.props.onSetVisibleKeys}
+                onToggleMinimized={this.props.onToggleMinimized}
                 paused={this.props.paused}
                 setFrame={this.props.setFrame}
                 visibleKeys={this.props.visibleKeys}

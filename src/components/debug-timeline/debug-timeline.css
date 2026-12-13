@@ -53,6 +53,21 @@ $event-marker-size: 19px;
     height: 1.2rem;
 }
 
+.minimize-icon,
+.expand-icon {
+    display: block;
+    width: 0.6rem;
+    height: 0.6rem;
+    margin: 0.3rem;
+    border-top: 2px solid currentColor;
+    border-left: 2px solid currentColor;
+    transform: translateY(-0.15rem) rotate(225deg);
+}
+
+.expand-icon {
+    transform: translateY(0.15rem) rotate(45deg);
+}
+
 .key-selector {
     position: relative;
     z-index: 25;
@@ -123,6 +138,10 @@ $event-marker-size: 19px;
     min-height: 0;
 
     overflow: auto;
+}
+
+.scroll-details[hidden] {
+    display: none;
 }
 
 .key-selector-special {
