@@ -1,6 +1,38 @@
 import log from '../../lib/log';
 
 /**
+ * Read the last completed iteration and an available literal loop total.
+ * @param {object} thread The serialized thread.
+ * @param {object} block The current VM block.
+ * @param {object} target The selected VM target.
+ * @returns {object} The one-based iteration and total, or null where unavailable.
+ */
+const getLoopIteration = (thread, block, target) => {
+    const unavailable = {iteration: null, total: null};
+    if (!block || (block.opcode !== 'control_repeat' && block.opcode !== 'control_for_each')) return unavailable;
+    const frame = (thread.stackFrames || [])[(thread.stack || []).length - 1];
+    const context = frame && frame.executionContext;
+    if (!frame || !frame.isLoop || !context) return unavailable;
+
+    const isForEach = block.opcode === 'control_for_each';
+    const input = block.inputs && block.inputs[isForEach ? 'VALUE' : 'TIMES'];
+    const literal = input && input.block && input.block === input.shadow && target.blocks.getBlock(input.block);
+    const field = literal && literal.shadow && ['math_number', 'math_whole_number', 'math_positive_number',
+        'math_integer'].includes(literal.opcode) && literal.fields && literal.fields.NUM;
+    const count = field && Number(field.value);
+    const total = field && (isForEach ? Math.ceil(count) : Math.round(count));
+    const validTotal = Number.isSafeInteger(total) && total > 0;
+    if (isForEach) {
+        const iteration = Number.isSafeInteger(context.index) && context.index > 0 ? context.index : null;
+        return {iteration, total: iteration !== null && validTotal && iteration <= total ? total : null};
+    }
+
+    const remaining = context.loopCounter;
+    if (!validTotal || !Number.isInteger(remaining) || remaining < 0 || remaining >= total) return unavailable;
+    return {iteration: total - remaining, total};
+};
+
+/**
  * Attach observed stack positions to copied thread periods.
  * @param {Map} activeThreads Copied timeline periods keyed by top block.
  * @param {Array} snapshots Recorded runtime snapshots in chronological order.
@@ -47,11 +79,20 @@ const addBlockSections = (activeThreads, snapshots, targetId, target) => {
             const sections = period.blockSections;
             const previous = sections[sections.length - 1];
             const opcode = block && block.opcode;
+            const loop = getLoopIteration(thread, block, target);
             // Skip adding a new section if it is the same as the previous one.
-            if (previous && previous.blockId === blockId && previous.opcode === opcode) return;
+            if (previous && previous.blockId === blockId && previous.opcode === opcode &&
+                previous.loopIteration === loop.iteration && previous.loopTotal === loop.total) return;
 
             if (previous) previous.end = snapshot.timestamp;
-            sections.push({start: snapshot.timestamp, end: null, blockId, opcode});
+            sections.push({
+                start: snapshot.timestamp,
+                end: null,
+                blockId,
+                opcode,
+                loopIteration: loop.iteration,
+                loopTotal: loop.total
+            });
         });
     });
 };

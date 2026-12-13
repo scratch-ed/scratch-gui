@@ -17,6 +17,9 @@ import KeySelector from './key-selector.jsx';
 import DebugTimelineControls from '../../containers/debug-timeline-controls.jsx';
 import {areProjectThreadsWaiting, hasProjectThreads} from '../../lib/timeline-wait.js';
 import {addBlockSections} from './block-sections.js';
+import {getBlockLabels} from './block-labels.js';
+import {isTimeTravel2020} from '../../reducers/time-travel';
+import log from '../../lib/log';
 
 // Interval constants for refreshing the timeline and checking waiting threads.
 const REFRESH_INTERVAL = 30000;
@@ -164,7 +167,8 @@ const createBroadcastEventMap = (events, target) => {
 };
 
 const DebugTimeline = ({
-    vm, theme, paused, activeThreads, zoomLevel, timeFrame, activeTargetName, timestamps, events,
+    vm, theme, locale = 'en', useCatBlocks, editingTarget, targetRevision,
+    paused, activeThreads, zoomLevel, timeFrame, activeTargetName, timestamps, events,
     locateActive, setFrame, onLocateActiveBullet, onBroadcastClick, visibleKeys, onSetVisibleKeys,
     minimized, onToggleMinimized
 }) => {
@@ -174,6 +178,51 @@ const DebugTimeline = ({
     const handleShowRedHoldsChange = useCallback(event => setShowRedHolds(event.target.checked), []);
     const handleShowSeparateChange = useCallback(event => setShowSeparate(event.target.checked), []);
     const broadcastEventMap = createBroadcastEventMap(events, activeTargetName);
+    const [labelState, setLabelState] = useState(null);
+    const [projectRevision, setProjectRevision] = useState(0);
+    const labelCache = useRef({target: null, locale: null, useCatBlocks: null, labels: new Map()});
+
+    // Update label cache when project or target changes.
+    useEffect(() => {
+        const handleProjectChanged = () => setProjectRevision(revision => revision + 1);
+        vm.on('PROJECT_CHANGED', handleProjectChanged);
+        return () => vm.removeListener('PROJECT_CHANGED', handleProjectChanged);
+    }, [vm]);
+
+    // Clear label cache when the target changes.
+    useEffect(() => {
+        const target = editingTarget && vm.runtime.getTargetById(editingTarget);
+        const cache = labelCache.current;
+        // If the target, locale, or block system has changed, reset the label cache.
+        if (cache.target !== target || cache.locale !== locale || cache.useCatBlocks !== useCatBlocks) {
+            labelCache.current = {target: target, locale: locale, useCatBlocks: useCatBlocks, labels: new Map()};
+        }
+        // Collect all unique block IDs from the active threads to prepare for label resolution.
+        const ids = new Set();
+        activeThreads.forEach(thread => thread.periods.forEach(period =>
+            (period.blockSections || []).forEach(section => {
+                if (section.blockId) ids.add(section.blockId);
+            })
+        ));
+        let labels = new Map();
+        try {
+            labels = getBlockLabels(target, Array.from(ids), locale, useCatBlocks, labelCache.current.labels);
+        } catch (error) {
+            log.warn('Failed to prepare timeline block labels:', error);
+        }
+        setLabelState({
+            labels: labels,
+            locale: locale,
+            editingTarget: editingTarget,
+            targetRevision: targetRevision,
+            projectRevision: projectRevision,
+            useCatBlocks: useCatBlocks
+        });
+    }, [activeThreads, vm, editingTarget, targetRevision, projectRevision, locale, useCatBlocks]);
+    const blockLabels = labelState && labelState.locale === locale && labelState.editingTarget === editingTarget &&
+        labelState.targetRevision === targetRevision && labelState.projectRevision === projectRevision &&
+        labelState.useCatBlocks === useCatBlocks ?
+        labelState.labels : new Map();
 
     const tickSize = Math.round(100 * zoomLevel);
 
@@ -336,6 +385,8 @@ const DebugTimeline = ({
                                                 isGap={isGap}
                                                 theme={theme}
                                                 vm={vm}
+                                                locale={locale}
+                                                blockLabels={blockLabels}
                                                 onSelectBar={setFrameRange}
                                             />
                                         </Row>
@@ -353,6 +404,10 @@ const DebugTimeline = ({
 DebugTimeline.propTypes = {
     vm: PropTypes.instanceOf(VM).isRequired,
     theme: PropTypes.string,
+    locale: PropTypes.string,
+    useCatBlocks: PropTypes.bool,
+    editingTarget: PropTypes.string,
+    targetRevision: PropTypes.shape({id: PropTypes.string}),
     paused: PropTypes.bool,
     activeThreads: PropTypes.instanceOf(Map).isRequired,
     timeFrame: PropTypes.number,
@@ -543,6 +598,10 @@ class DebugTimelineController extends React.Component {
                 paused={this.props.paused}
                 setFrame={this.props.setFrame}
                 theme={this.props.theme}
+                locale={this.props.locale}
+                editingTarget={this.props.editingTarget}
+                targetRevision={this.props.targetRevision}
+                useCatBlocks={this.props.useCatBlocks}
                 visibleKeys={this.props.visibleKeys}
                 vm={this.props.vm}
                 zoomLevel={this.props.zoomLevel}
@@ -563,6 +622,10 @@ DebugTimelineController.propTypes = {
 const mapStateToProps = state => ({
     vm: state.scratchGui.vm,
     theme: state.scratchGui.theme.theme,
+    locale: state.locales.locale,
+    useCatBlocks: isTimeTravel2020(state),
+    targetRevision: state.scratchGui.targets.editingTarget === state.scratchGui.targets.stage.id ?
+        state.scratchGui.targets.stage : state.scratchGui.targets.sprites[state.scratchGui.targets.editingTarget],
     paused: state.scratchGui.timeSlider.paused,
     activeThreads: state.scratchGui.timeSlider.activeThreads,
     timeFrame: state.scratchGui.timeSlider.timeFrame,

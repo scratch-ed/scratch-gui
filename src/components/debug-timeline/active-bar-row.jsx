@@ -83,6 +83,27 @@ const getWaitSegments = (start, end, timeTicks, tickSize, isGap) => {
     return segments;
 };
 
+/**
+ * Format a section's displayed block and snapshot-observed timing.
+ * @param {object} section The observed block section.
+ * @param {number} end The section's displayed end timestamp.
+ * @param {Map} labels Localized block labels keyed by ID.
+ * @param {string} locale The GUI language.
+ * @returns {string} Hover and accessible text.
+ */
+const getSectionTitle = (section, end, labels, locale) => {
+    const unknown = locale.toLowerCase().startsWith('nl') ? 'Onbekend blok' : 'Unknown block';
+    const label = labels.get(section.blockId) || `${unknown}${section.opcode ? ` (opcode: ${section.opcode})` : ''}`;
+    const total = section.loopTotal === null || typeof section.loopTotal === 'undefined' ?
+        '' : `/${section.loopTotal}`;
+    const iteration = section.loopIteration === null || typeof section.loopIteration === 'undefined' ?
+        '' : ` (${section.loopIteration}${total})`;
+    const duration = Math.max(0, end - section.start);
+    const seconds = duration > 1000 ?
+        ` (${new Intl.NumberFormat(locale, {maximumFractionDigits: 2}).format(duration / 1000)}s)` : '';
+    return `${label}${iteration}: ${section.start}-${end}ms${seconds}`;
+};
+
 const ActiveBarElement = ({
     activeThread,
     timeTicks,
@@ -91,6 +112,8 @@ const ActiveBarElement = ({
     isGap,
     colors,
     extensionColors,
+    blockLabels,
+    locale,
     onSelectBar
 }) => {
     const end = activeThread.hasEnded ? activeThread.end : lastTimestamp;
@@ -100,6 +123,19 @@ const ActiveBarElement = ({
 
     const waitPeriods = activeThread.waitPeriods || [];
     const blockSections = activeThread.blockSections || [];
+    const sections = blockSections.map(section => {
+        const sectionEnd = section.end === null ? end : Math.min(section.end, end);
+        const sectionLeft = getCompressedPlotPosition(section.start, timeTicks, tickSize) - left;
+        const sectionWidth = getCompressedPlotPosition(sectionEnd, timeTicks, tickSize) -
+            getCompressedPlotPosition(section.start, timeTicks, tickSize);
+        return {
+            section: section,
+            end: sectionEnd,
+            left: sectionLeft,
+            width: Math.max(1, sectionWidth),
+            title: getSectionTitle(section, sectionEnd, blockLabels, locale)
+        };
+    });
 
     return (
         <div
@@ -119,30 +155,29 @@ const ActiveBarElement = ({
                     onClick={() => onSelectBar(activeThread.start, end)}
                 >
                     {/* Render block sections within the active thread */}
-                    {blockSections.map((section, index) => {
-                        const sectionEnd = section.end === null ? end : Math.min(section.end, end);
-                        const sectionLeft = getCompressedPlotPosition(section.start, timeTicks, tickSize) - left;
-                        const sectionWidth = getCompressedPlotPosition(sectionEnd, timeTicks, tickSize) -
-                            getCompressedPlotPosition(section.start, timeTicks, tickSize);
-                        const label = section.opcode ?
-                            `${section.opcode}` : 'Unknown block';
-                        /** Select a block section when clicked */
+                    {sections.map((entry, index) => {
+                        const {section} = entry;
+                        /**
+                         * Select this section without selecting the whole bar.
+                         * @param {Event} event The click event.
+                         * @returns {void}
+                         */
                         const selectSection = event => {
                             event.stopPropagation();
-                            onSelectBar(section.start, sectionEnd);
+                            onSelectBar(section.start, entry.end);
                         };
                         /* eslint-disable react/jsx-no-bind */
                         return (
                             <button
                                 key={index}
-                                aria-label={`${label}, ${section.start}-${sectionEnd}ms`}
+                                aria-label={entry.title}
                                 className={styles.blockSection}
                                 style={{
-                                    left: `${sectionLeft}px`,
-                                    width: `${Math.max(1, sectionWidth)}px`,
+                                    left: `${entry.left}px`,
+                                    width: `${entry.width}px`,
                                     backgroundColor: getBlockColor(section.opcode, colors, extensionColors)
                                 }}
-                                title={`${label}, observed ${section.start}-${sectionEnd}ms`}
+                                title={entry.title}
                                 type="button"
                                 onClick={selectSection}
                             />
@@ -179,6 +214,13 @@ const ActiveBarElement = ({
                                     const waitWidth = getCompressedPlotPosition(
                                         segment.end, timeTicks, tickSize
                                     ) - getCompressedPlotPosition(segment.start, timeTicks, tickSize);
+                                    const markerCenter = waitLeft + (waitWidth / 2);
+                                    const markerSection = sections.slice().reverse()
+                                        .find(entry =>
+                                            markerCenter >= entry.left && markerCenter <= entry.left + entry.width
+                                        );
+                                    const markerTitle = markerSection ?
+                                        `${markerSection.title}\n${waitTitle}` : waitTitle;
                                     return (
                                         <div
                                             key={segmentIndex}
@@ -187,12 +229,12 @@ const ActiveBarElement = ({
                                                 left: `${waitLeft}px`,
                                                 width: `${waitWidth}px`
                                             }}
-                                            title={waitTitle}
+                                            title={markerTitle}
                                         >
                                             {segment === widestSegment && (
                                                 <span
                                                     className={styles.waitMarker}
-                                                    title={waitTitle}
+                                                    title={markerTitle}
                                                 >
                                                     {waitLabel}
                                                 </span>
@@ -220,7 +262,9 @@ ActiveBarElement.propTypes = {
             start: PropTypes.number.isRequired,
             end: PropTypes.number,
             blockId: PropTypes.string,
-            opcode: PropTypes.string
+            opcode: PropTypes.string,
+            loopIteration: PropTypes.number,
+            loopTotal: PropTypes.number
         })),
         waitPeriods: PropTypes.arrayOf(PropTypes.shape({
             start: PropTypes.number.isRequired,
@@ -236,6 +280,8 @@ ActiveBarElement.propTypes = {
         motion: PropTypes.shape({primary: PropTypes.string})
     }).isRequired,
     extensionColors: PropTypes.objectOf(PropTypes.string).isRequired,
+    blockLabels: PropTypes.instanceOf(Map).isRequired,
+    locale: PropTypes.string.isRequired,
     onSelectBar: PropTypes.func.isRequired
 };
 
@@ -274,6 +320,8 @@ const ActiveBarRow = ({
     isGap,
     theme,
     vm,
+    blockLabels = new Map(),
+    locale = 'en',
     onSelectBar
 }) => {
     const colors = getColorsForTheme(theme || DEFAULT_THEME);
@@ -297,6 +345,8 @@ const ActiveBarRow = ({
                 isGap={isGap}
                 colors={colors}
                 extensionColors={extensionColors}
+                blockLabels={blockLabels}
+                locale={locale}
                 onSelectBar={onSelectBar}
             />
             {broadcastsSent.length > 0 &&
@@ -320,6 +370,8 @@ ActiveBarRow.propTypes = {
     isGap: PropTypes.func.isRequired,
     theme: PropTypes.string,
     vm: PropTypes.instanceOf(VM),
+    blockLabels: PropTypes.instanceOf(Map),
+    locale: PropTypes.string,
     onSelectBar: PropTypes.func.isRequired
 };
 
