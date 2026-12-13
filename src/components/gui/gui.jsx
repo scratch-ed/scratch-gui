@@ -45,11 +45,14 @@ import styles from './gui.css';
 import addExtensionIcon from './icon--extensions.svg';
 import codeIcon from './icon--code.svg';
 import costumesIcon from './icon--costumes.svg';
+import graphsIcon from './icon--graphs.svg';
 import soundsIcon from './icon--sounds.svg';
 import testIcon from './icon--test.svg';
 import timeIcon from './icon--time.svg';
+import broadcastIcon from '../timeline/broadcast.png';
 import TimeInterface from '../../containers/time-interface.jsx';
 import {TimeSliderMode, TimeSliderStates} from '../../reducers/time-slider.js';
+import {BLOCKS_TAB_INDEX} from '../../reducers/editor-tab';
 
 /**
  * Internationalized messages for the GUI component.
@@ -59,26 +62,6 @@ const messages = defineMessages({
         id: 'gui.gui.addExtension',
         description: 'Button to add an extension in the target pane',
         defaultMessage: 'Add Extension'
-    },
-    codeView: {
-        id: 'gui.inspect.code',
-        description: 'Show the blocks workspace instead of the inspector',
-        defaultMessage: 'Code'
-    },
-    inspectView: {
-        id: 'gui.inspect.inspect',
-        description: 'Show debugger visualizations instead of the blocks workspace',
-        defaultMessage: 'Inspect'
-    },
-    viewChoices: {
-        id: 'gui.inspect.viewChoices',
-        description: 'Label for the code and inspector view controls',
-        defaultMessage: 'Code workspace view'
-    },
-    visualChoices: {
-        id: 'gui.inspect.visualChoices',
-        description: 'Label for the inspector visualization controls',
-        defaultMessage: 'Inspector visualization'
     },
     graphs: {
         id: 'gui.inspect.graphs',
@@ -91,6 +74,10 @@ const messages = defineMessages({
         defaultMessage: 'Broadcast'
     }
 });
+
+const GRAPHS_TAB_INDEX = 1;
+const BROADCAST_TAB_INDEX = 2;
+const DEBUG_VISUAL_TAB_COUNT = 2;
 
 // Cache this value to only retrieve it once the first time.
 // Assume that it doesn't change for a session.
@@ -107,8 +94,7 @@ const GUIComponent = props => {
     const timelineRef = useRef(null);
     const blocksWrapperRef = useRef(null);
     const inspectSurfaceRef = useRef(null);
-    const codeButtonRef = useRef(null);
-    const graphsButtonRef = useRef(null);
+    const tabBarRef = useRef(null);
     const previousContextRef = useRef(null);
     const previousHistoryRef = useRef(null);
 
@@ -195,9 +181,12 @@ const GUIComponent = props => {
         vm,
         ...componentProps
     } = omit(props, 'dispatch');
+    const previousModeRef = useRef(timeSliderMode);
     const {visible: showCodeTimeline, height: codeTimelineHeight} = useCodeTimeline({
         timeSliderMode, blocksTabVisible, isFullScreen, isPlayerOnly, stageSizeMode, stageColumnRef
     });
+    const showVisualTabs = timeSliderMode === TimeSliderMode.DEBUG;
+    const returnToCode = !showVisualTabs && previousModeRef.current === TimeSliderMode.DEBUG && timelineTabVisible;
     const setStageColumnRef = useCallback(element => {
         stageColumnRef.current = element;
     }, []);
@@ -210,21 +199,33 @@ const GUIComponent = props => {
     const getTimelineRect = useCallback(() => (
         timelineRef.current ? timelineRef.current.getBoundingClientRect() : null
     ), []);
+    /** Return to the workspace and restore focus when leaving the inspector. */
     const showCode = useCallback(() => {
         if (inspectSurfaceRef.current && inspectSurfaceRef.current.contains(document.activeElement)) {
-            codeButtonRef.current.focus();
+            const codeTab = tabBarRef.current && tabBarRef.current.querySelector('[role="tab"]');
+            if (codeTab) {
+                codeTab.tabIndex = -1;
+                codeTab.focus();
+            }
         }
         setInspectOpen(false);
     }, []);
-    const showInspect = useCallback(() => {
-        setInspectGraphMounted(true);
-        setInspectOpen(true);
-    }, []);
-    const showGraphs = useCallback(() => {
-        setInspectGraphMounted(true);
-        setInspectVisual('graphs');
-    }, []);
-    const showBroadcast = useCallback(() => setInspectVisual('broadcast'), []);
+    /**
+     * Translate the visible tab index to the existing Redux tab index.
+     * @param {number} index Selected react-tabs index.
+     * @returns {void}
+     */
+    const handleTabSelect = useCallback(index => {
+        if (showVisualTabs && (index === GRAPHS_TAB_INDEX || index === BROADCAST_TAB_INDEX)) {
+            if (index === GRAPHS_TAB_INDEX) setInspectGraphMounted(true);
+            setInspectVisual(index === GRAPHS_TAB_INDEX ? 'graphs' : 'broadcast');
+            setInspectOpen(true);
+            onActivateTab(BLOCKS_TAB_INDEX);
+        } else {
+            setInspectOpen(false);
+            onActivateTab(showVisualTabs && index > BROADCAST_TAB_INDEX ? index - DEBUG_VISUAL_TAB_COUNT : index);
+        }
+    }, [onActivateTab, showVisualTabs]);
     const openInspectBroadcast = useCallback(event => {
         setInspectBroadcast(event);
         setInspectVisual('broadcast');
@@ -232,12 +233,22 @@ const GUIComponent = props => {
     }, []);
     const closeInspectBroadcast = useCallback(() => {
         if (inspectSurfaceRef.current && inspectSurfaceRef.current.contains(document.activeElement)) {
-            graphsButtonRef.current.focus();
+            const graphsTab = tabBarRef.current && tabBarRef.current.querySelectorAll('[role="tab"]')[GRAPHS_TAB_INDEX];
+            if (graphsTab) {
+                graphsTab.tabIndex = -1;
+                graphsTab.focus();
+            }
         }
         setInspectBroadcast(null);
         setInspectGraphMounted(true);
         setInspectVisual('graphs');
     }, []);
+
+    // Leave the Timeline tab when its debug session ends, even if test results keep it available.
+    useLayoutEffect(() => {
+        if (returnToCode) onActivateTab(BLOCKS_TAB_INDEX);
+        previousModeRef.current = timeSliderMode;
+    }, [returnToCode, timeSliderMode, onActivateTab]);
 
     // Drop a selected diagram when its recording or retained history changes.
     useEffect(() => {
@@ -405,12 +416,21 @@ const GUIComponent = props => {
                             <Tabs
                                 forceRenderTabPanel
                                 className={tabClassNames.tabs}
-                                selectedIndex={activeTabIndex}
+                                selectedIndex={returnToCode ? BLOCKS_TAB_INDEX : (showVisualTabs ?
+                                    (blocksTabVisible ?
+                                        (inspectOpen ?
+                                            (inspectVisual === 'graphs' ? GRAPHS_TAB_INDEX : BROADCAST_TAB_INDEX) :
+                                            BLOCKS_TAB_INDEX) :
+                                        activeTabIndex + DEBUG_VISUAL_TAB_COUNT) :
+                                    activeTabIndex)}
                                 selectedTabClassName={tabClassNames.tabSelected}
                                 selectedTabPanelClassName={tabClassNames.tabPanelSelected}
-                                onSelect={onActivateTab}
+                                onSelect={handleTabSelect}
                             >
-                                <div className={styles.tabBar}>
+                                <div
+                                    ref={tabBarRef}
+                                    className={styles.tabBar}
+                                >
                                     <TabList className={tabClassNames.tabList}>
                                         <Tab className={tabClassNames.tab}>
                                             <img
@@ -423,6 +443,27 @@ const GUIComponent = props => {
                                                 id="gui.gui.codeTab"
                                             />
                                         </Tab>
+                                        {showVisualTabs && (
+                                            <Tab className={tabClassNames.tab}>
+                                                <img
+                                                    draggable={false}
+                                                    src={graphsIcon}
+                                                />
+                                                {intl.formatMessage(messages.graphs)}
+                                            </Tab>
+                                        )}
+                                        {showVisualTabs && (
+                                            <Tab
+                                                className={tabClassNames.tab}
+                                                disabled={!inspectBroadcast}
+                                            >
+                                                <img
+                                                    draggable={false}
+                                                    src={broadcastIcon}
+                                                />
+                                                {intl.formatMessage(messages.broadcast)}
+                                            </Tab>
+                                        )}
                                         <Tab
                                             className={tabClassNames.tab}
                                             onClick={onActivateCostumesTab}
@@ -450,6 +491,7 @@ const GUIComponent = props => {
                                             onClick={onActivateSoundsTab}
                                         >
                                             <img
+                                                className={styles.soundsTabIcon}
                                                 draggable={false}
                                                 src={soundsIcon}
                                             />
@@ -492,40 +534,17 @@ const GUIComponent = props => {
                                             </Tab>
                                         }
                                     </TabList>
-                                    {showCodeTimeline && (
-                                        <div
-                                            aria-label={intl.formatMessage(messages.viewChoices)}
-                                            className={styles.inspectViewControls}
-                                            role="group"
-                                        >
-                                            <button
-                                                aria-pressed={!inspectOpen}
-                                                ref={codeButtonRef}
-                                                className={classNames(styles.inspectViewButton, {
-                                                    [styles.inspectViewButtonSelected]: !inspectOpen
-                                                })}
-                                                type="button"
-                                                onClick={showCode}
-                                            >
-                                                {intl.formatMessage(messages.codeView)}
-                                            </button>
-                                            <button
-                                                aria-pressed={inspectOpen}
-                                                className={classNames(styles.inspectViewButton, {
-                                                    [styles.inspectViewButtonSelected]: inspectOpen
-                                                })}
-                                                type="button"
-                                                onClick={showInspect}
-                                            >
-                                                {intl.formatMessage(messages.inspectView)}
-                                            </button>
-                                        </div>
-                                    )}
                                 </div>
-                                <TabPanel className={tabClassNames.tabPanel}>
+                                <TabPanel
+                                    className={classNames(tabClassNames.tabPanel, {
+                                        [styles.workspacePanelVisible]:
+                                            showVisualTabs && blocksTabVisible && inspectOpen
+                                    })}
+                                >
                                     <Box
                                         className={styles.blocksWrapper}
                                         componentRef={setBlocksWrapperRef}
+                                        id="inspect-workspace"
                                     >
                                         <Blocks
                                             key={`${blocksId}/${theme}`}
@@ -569,36 +588,6 @@ const GUIComponent = props => {
                                                     [isRtl ? 'right' : 'left']: categoryWidth
                                                 }}
                                             >
-                                                <div
-                                                    aria-label={intl.formatMessage(messages.visualChoices)}
-                                                    className={styles.inspectVisualControls}
-                                                    role="group"
-                                                >
-                                                    <button
-                                                        aria-pressed={inspectVisual === 'graphs'}
-                                                        ref={graphsButtonRef}
-                                                        className={classNames(styles.inspectViewButton, {
-                                                            [styles.inspectViewButtonSelected]:
-                                                                inspectVisual === 'graphs'
-                                                        })}
-                                                        type="button"
-                                                        onClick={showGraphs}
-                                                    >
-                                                        {intl.formatMessage(messages.graphs)}
-                                                    </button>
-                                                    <button
-                                                        aria-pressed={inspectVisual === 'broadcast'}
-                                                        className={classNames(styles.inspectViewButton, {
-                                                            [styles.inspectViewButtonSelected]:
-                                                                inspectVisual === 'broadcast'
-                                                        })}
-                                                        disabled={!inspectBroadcast}
-                                                        type="button"
-                                                        onClick={showBroadcast}
-                                                    >
-                                                        {intl.formatMessage(messages.broadcast)}
-                                                    </button>
-                                                </div>
                                                 <div className={styles.inspectContent}>
                                                     {inspectGraphMounted && <div
                                                         aria-hidden={inspectVisual !== 'graphs'}
@@ -638,6 +627,18 @@ const GUIComponent = props => {
                                         <Watermark />
                                     </Box>
                                 </TabPanel>
+                                {showVisualTabs && (
+                                    <TabPanel
+                                        aria-owns="inspect-workspace"
+                                        className={classNames(tabClassNames.tabPanel, styles.inspectTabPanel)}
+                                    />
+                                )}
+                                {showVisualTabs && (
+                                    <TabPanel
+                                        aria-owns="inspect-workspace"
+                                        className={classNames(tabClassNames.tabPanel, styles.inspectTabPanel)}
+                                    />
+                                )}
                                 <TabPanel className={tabClassNames.tabPanel}>
                                     {costumesTabVisible ? <CostumeTab vm={vm} /> : null}
                                 </TabPanel>

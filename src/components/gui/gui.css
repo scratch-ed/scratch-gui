@@ -103,40 +103,6 @@
     display: none;
 }
 
-.inspect-view-controls {
-    display: flex;
-    align-items: center;
-    flex: none;
-    gap: 0.25rem;
-    margin-inline-start: auto;
-    padding: 0 0.5rem 0.35rem;
-}
-
-.inspect-view-button {
-    padding: 0.25rem 0.5rem;
-    border: 1px solid $ui-black-transparent;
-    border-radius: 0.25rem;
-    background: $ui-tertiary;
-    color: $text-primary;
-    font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
-    font-size: 0.75rem;
-    cursor: pointer;
-}
-
-.inspect-view-button-selected {
-    background: $ui-white;
-    color: $looks-secondary;
-}
-
-.inspect-view-button:not(.inspect-view-button-selected):not(:disabled):hover {
-    background-color: $ui-primary;
-}
-
-.inspect-view-button:disabled {
-    opacity: 0.5;
-    cursor: default;
-}
-
 .tab {
     flex-grow: 1;
     height: 80%;
@@ -186,8 +152,13 @@
     z-index: 1;
 }
 
-.tab:hover {
+.tab:not(.is-selected):not([aria-disabled="true"]):hover {
   background-color: $ui-primary;
+}
+
+.tab[aria-disabled="true"] {
+    opacity: 0.5;
+    cursor: default;
 }
 
 .tab.is-selected {
@@ -215,7 +186,7 @@
     transform: scaleX(-1);
 }
 
-[dir="rtl"] .tab:nth-of-type(3) img {
+[dir="rtl"] .tab .sounds-tab-icon {
     transform: scaleX(-1);
 }
 
@@ -257,6 +228,17 @@
     display: flex;
 }
 
+/* Keep the Blockly workspace mounted and visible under the Inspect overlay. */
+.tab-panel.workspace-panel-visible {
+    display: flex;
+}
+
+.inspect-tab-panel.is-selected {
+    position: absolute;
+    width: 0;
+    height: 0;
+}
+
 .blocks-wrapper {
     flex-grow: 1;
     position: relative;
@@ -284,13 +266,6 @@
 .inspect-graph-hidden {
     visibility: hidden;
     pointer-events: none;
-}
-
-.inspect-visual-controls {
-    display: flex;
-    flex: none;
-    gap: 0.25rem;
-    padding: 0.35rem 0.5rem;
 }
 
 .inspect-content {
