@@ -11,11 +11,23 @@ import debugStyles from './debug-timeline.css';
 
 let nextRowId = 0;
 
+/**
+ * Hide speech and renderer skin lifecycle markers only in the debug timeline.
+ * @param {object} event A recorded timeline event.
+ * @returns {boolean} Whether the marker should be displayed.
+ */
+const isVisibleDebugEvent = event => (
+    event.type !== 'say' &&
+    !(event.type === 'renderer' && event.data &&
+        ['createTextSkin', 'updateTextSkin', 'destroySkin'].includes(event.data.name))
+);
+
 const groupEventsByGaps = (events, timeTicks, tickSize, isGap, holdReactions) => {
     const visibleEvents = [];
     const gapGroups = new Map();
 
     for (const event of events) {
+        if (!isVisibleDebugEvent(event)) continue;
         const gap = holdReactions.has(event) ? null : getCompressedGap(event.begin, timeTicks, tickSize, isGap);
         if (gap) {
             const position = getCompressedGapPosition(
