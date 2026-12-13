@@ -35,7 +35,6 @@ GridItem.propTypes = {
 
 const Grid = ({
     timeTicks,
-    tickSize,
     isGap
 }) => {
     const colorClass = index => (index % 2 === 0 ? styles.colorEven : styles.colorOdd);
@@ -63,7 +62,7 @@ const Grid = ({
                                         key={subBarIndex}
                                         startTick={tick}
                                         currentSubBar={subBarIndex}
-                                        tickSize={tickSize}
+                                        tickSize={nextTick - tick}
                                     />
                                 ))}
                             </div>
@@ -77,7 +76,6 @@ const Grid = ({
 
 Grid.propTypes = {
     timeTicks: PropTypes.arrayOf(PropTypes.number).isRequired,
-    tickSize: PropTypes.number.isRequired,
     isGap: PropTypes.func.isRequired
 };
 

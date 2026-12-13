@@ -127,6 +127,21 @@ const generateTimelineCuts = (activeThreads, events, timestampEnd, size) => {
             if (period.end !== null) {
                 timeTicks.add(period.end);
             }
+            // Preserve observed wait boundaries on the shared compression grid.
+            (period.waitPeriods || []).forEach(wait => {
+                const start = Math.max(0, period.start, wait.start);
+                const end = Math.min(timestampEnd, period.end === null ? timestampEnd : period.end,
+                    wait.end === null ? timestampEnd : wait.end);
+                if (start >= end) return;
+                timeTicks.add(start);
+                timeTicks.add(end);
+                (period.blockSections || []).forEach(section => {
+                    if (section.start > start && section.start < end) timeTicks.add(section.start);
+                    if (section.end !== null && section.end > start && section.end < end) {
+                        timeTicks.add(section.end);
+                    }
+                });
+            });
         });
     });
     const activeEventTimes = new Set(
@@ -336,7 +351,6 @@ const DebugTimeline = ({
                             <div className={styles.rows}>
                                 <GridProvider
                                     timeTicks={timeTicks}
-                                    tickSize={tickSize}
                                     isGap={isGap}
                                 >
                                     <div className={styles.eventsGroup}>
