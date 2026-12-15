@@ -45,13 +45,6 @@ const formatWaitDuration = duration => {
 
 const formatElapsedWaitDuration = duration => `${Math.round(duration / 1000)}s`;
 
-const getWaitLabel = (requestedDuration, elapsedDuration) => {
-    const durationText = requestedDuration === null || typeof requestedDuration === 'undefined' ?
-        formatElapsedWaitDuration(elapsedDuration) : formatWaitDuration(requestedDuration);
-
-    return `WAIT ${durationText}`;
-};
-
 const getWaitSegments = (start, end, timeTicks, tickSize, isGap) => {
     const segments = [];
     let segmentStart = start;
@@ -251,7 +244,7 @@ const ActiveBarElement = ({
         waitMarkers.push({
             left: markerLeft,
             width: markerWidth,
-            label: label || getWaitLabel(interval.requestedDuration, interval.end - interval.start)
+            label: label
         });
     });
 
