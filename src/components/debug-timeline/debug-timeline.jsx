@@ -439,7 +439,11 @@ DebugTimeline.propTypes = {
     onSetVisibleKeys: PropTypes.func.isRequired
 };
 
-const MemoizedDebugTimeline = React.memo(DebugTimeline);
+// Keep automatic prop changes from rebuilding the timeline during a key hold.
+const MemoizedDebugTimeline = React.memo(DebugTimeline, (previous, next) => (
+    next.keyHeld || (Object.keys(previous).length === Object.keys(next).length &&
+        Object.keys(previous).every(key => Object.is(previous[key], next[key])))
+));
 
 /**
  * Copy the history visible to the timeline, including reducer-mutated periods.
@@ -497,15 +501,23 @@ class DebugTimelineController extends React.Component {
 
     /**
      * Handle updates to the component and schedule a refresh if the history has changed.
+     * @param {object} previousProps Props before the update.
+     * @returns {void}
      */
     componentDidUpdate (previousProps) {
+        if (this.props.keyHeld) {
+            clearTimeout(this.refreshTimer);
+            this.refreshTimer = null;
+            return;
+        }
+
         const historyChanged = this.hasUnpublishedHistory();
         if (!historyChanged) {
             return;
         }
 
         const runtime = this.props.vm.runtime;
-        const immediate = this.props.paused || !hasProjectThreads(runtime) ||
+        const immediate = previousProps.keyHeld || this.props.paused || !hasProjectThreads(runtime) ||
             previousProps.editingTarget !== this.props.editingTarget ||
             previousProps.context !== this.props.context ||
             this.props.numberOfFrames < previousProps.numberOfFrames;
@@ -565,6 +577,9 @@ class DebugTimelineController extends React.Component {
      */
     refresh () {
         this.refreshTimer = null;
+        if (this.props.keyHeld) {
+            return;
+        }
         if (this.waitRefresh && !this.props.paused && hasProjectThreads(this.props.vm.runtime) &&
             !areProjectThreadsWaiting(this.props.vm.runtime)) {
             this.allWaiting = false;
@@ -586,6 +601,10 @@ class DebugTimelineController extends React.Component {
      * @returns {void}
      */
     checkWaiting () {
+        if (this.props.keyHeld) {
+            this.allWaiting = false;
+            return;
+        }
         const runtime = this.props.vm.runtime;
         const waiting = !this.props.paused && areProjectThreadsWaiting(runtime);
         if (waiting && !this.allWaiting && this.hasUnpublishedHistory()) {
@@ -603,6 +622,7 @@ class DebugTimelineController extends React.Component {
         return (
             <MemoizedDebugTimeline
                 {...display}
+                keyHeld={this.props.keyHeld}
                 locateActive={this.props.locateActive}
                 minimized={this.props.minimized}
                 onBroadcastClick={this.props.onBroadcastClick}
@@ -629,33 +649,70 @@ DebugTimelineController.propTypes = {
     editingTarget: PropTypes.string,
     // eslint-disable-next-line react/forbid-prop-types
     context: PropTypes.object,
+    keyHeld: PropTypes.bool.isRequired,
     numberOfFrames: PropTypes.number,
     running: PropTypes.bool
 };
 
-const mapStateToProps = state => ({
-    vm: state.scratchGui.vm,
-    theme: state.scratchGui.theme.theme,
-    locale: state.locales.locale,
-    useCatBlocks: isTimeTravel2020(state),
-    targetRevision: state.scratchGui.targets.editingTarget === state.scratchGui.targets.stage.id ?
-        state.scratchGui.targets.stage : state.scratchGui.targets.sprites[state.scratchGui.targets.editingTarget],
-    paused: state.scratchGui.timeSlider.paused,
-    activeThreads: state.scratchGui.timeSlider.activeThreads,
-    timeFrame: state.scratchGui.timeSlider.timeFrame,
-    editingTarget: state.scratchGui.targets.editingTarget,
-    activeTargetName: state.scratchGui.targets.editingTarget === state.scratchGui.targets.stage.id ?
-        state.scratchGui.targets.stage.name :
-        state.scratchGui.targets.sprites[state.scratchGui.targets.editingTarget]?.name,
-    context: state.scratchGui.timeSlider.context,
-    running: state.scratchGui.vmStatus.running,
-    numberOfFrames: state.scratchGui.timeSlider.numberOfFrames,
-    timestamps: state.scratchGui.timeSlider.timestamps,
-    events: state.scratchGui.timeSlider.events,
-    visibleKeys: state.scratchGui.timeSlider.visibleKeys,
-    zoomLevel: state.scratchGui.timeSlider.debugZoomLevel,
-    locateActive: state.scratchGui.timeSlider.locateDebugBullet,
-});
+/**
+ * Track physical Scratch keys incrementally as keyboard events reach Redux.
+ * @returns {Function} A per-timeline Redux selector.
+ */
+const makeMapStateToProps = () => {
+    let previousVm;
+    let previousEvents;
+    let heldKeys = new Set();
+
+    return state => {
+        const vm = state.scratchGui.vm;
+        const events = state.scratchGui.timeSlider.events;
+        // Determine if the keyboard state needs to be recalculated based on changes in the VM or events history.
+        if (vm !== previousVm || !previousEvents || events.length < previousEvents.length ||
+            (previousEvents.length > 0 && events[previousEvents.length - 1] !==
+                previousEvents[previousEvents.length - 1])) {
+            // History replacement is not a physical key release.
+            heldKeys = new Set(vm.runtime.ioDevices.keyboard._keysPressed);
+        } else if (events !== previousEvents) {
+            events.slice(previousEvents.length).forEach(event => {
+                if (event.type === 'keyTransition') {
+                    if (event.data.isDown) {
+                        heldKeys.add(event.data.key);
+                    } else {
+                        heldKeys.delete(event.data.key);
+                    }
+                }
+            });
+        }
+        previousVm = vm;
+        previousEvents = events;
+
+        return {
+            vm: vm,
+            theme: state.scratchGui.theme.theme,
+            locale: state.locales.locale,
+            useCatBlocks: isTimeTravel2020(state),
+            targetRevision: state.scratchGui.targets.editingTarget === state.scratchGui.targets.stage.id ?
+                state.scratchGui.targets.stage :
+                state.scratchGui.targets.sprites[state.scratchGui.targets.editingTarget],
+            paused: state.scratchGui.timeSlider.paused,
+            activeThreads: state.scratchGui.timeSlider.activeThreads,
+            timeFrame: state.scratchGui.timeSlider.timeFrame,
+            editingTarget: state.scratchGui.targets.editingTarget,
+            activeTargetName: state.scratchGui.targets.editingTarget === state.scratchGui.targets.stage.id ?
+                state.scratchGui.targets.stage.name :
+                state.scratchGui.targets.sprites[state.scratchGui.targets.editingTarget]?.name,
+            context: state.scratchGui.timeSlider.context,
+            running: state.scratchGui.vmStatus.running,
+            numberOfFrames: state.scratchGui.timeSlider.numberOfFrames,
+            timestamps: state.scratchGui.timeSlider.timestamps,
+            events: events,
+            keyHeld: heldKeys.size > 0,
+            visibleKeys: state.scratchGui.timeSlider.visibleKeys,
+            zoomLevel: state.scratchGui.timeSlider.debugZoomLevel,
+            locateActive: state.scratchGui.timeSlider.locateDebugBullet
+        };
+    };
+};
 
 const mapDispatchToProps = dispatch => ({
     onSetVisibleKeys: keys => dispatch(setVisibleKeys(keys)),
@@ -664,4 +721,4 @@ const mapDispatchToProps = dispatch => ({
 });
 
 export {DebugTimeline};
-export default connect(mapStateToProps, mapDispatchToProps)(DebugTimelineController);
+export default connect(makeMapStateToProps, mapDispatchToProps)(DebugTimelineController);
