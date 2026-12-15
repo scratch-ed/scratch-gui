@@ -185,14 +185,15 @@ const DebugTimeline = ({
     vm, theme, locale = 'en', useCatBlocks, editingTarget, targetRevision,
     paused, activeThreads, zoomLevel, timeFrame, activeTargetName, timestamps, events,
     locateActive, setFrame, onLocateActiveBullet, onBroadcastClick, visibleKeys, onSetVisibleKeys,
-    minimized, onToggleMinimized
+    minimized, onToggleMinimized, keyHeld
 }) => {
-    const categories = getCategories(activeThreads, events !== null && events.length > 0);
+    const deferDetails = minimized || keyHeld;
+    const categories = deferDetails ? [] : getCategories(activeThreads, events !== null && events.length > 0);
     const [showRedHolds, setShowRedHolds] = useState(false);
     const [showSeparate, setShowSeparate] = useState(false);
     const handleShowRedHoldsChange = useCallback(event => setShowRedHolds(event.target.checked), []);
     const handleShowSeparateChange = useCallback(event => setShowSeparate(event.target.checked), []);
-    const broadcastEventMap = createBroadcastEventMap(events, activeTargetName);
+    const broadcastEventMap = deferDetails ? new Map() : createBroadcastEventMap(events, activeTargetName);
     const [labelState, setLabelState] = useState(null);
     const [projectRevision, setProjectRevision] = useState(0);
     const labelCache = useRef({target: null, locale: null, useCatBlocks: null, labels: new Map()});
@@ -206,6 +207,7 @@ const DebugTimeline = ({
 
     // Clear label cache when the target changes.
     useEffect(() => {
+        if (deferDetails) return;
         const target = editingTarget && vm.runtime.getTargetById(editingTarget);
         const cache = labelCache.current;
         // If the target, locale, or block system has changed, reset the label cache.
@@ -233,7 +235,7 @@ const DebugTimeline = ({
             projectRevision: projectRevision,
             useCatBlocks: useCatBlocks
         });
-    }, [activeThreads, vm, editingTarget, targetRevision, projectRevision, locale, useCatBlocks]);
+    }, [activeThreads, vm, editingTarget, targetRevision, projectRevision, locale, useCatBlocks, deferDetails]);
     const blockLabels = labelState && labelState.locale === locale && labelState.editingTarget === editingTarget &&
         labelState.targetRevision === targetRevision && labelState.projectRevision === projectRevision &&
         labelState.useCatBlocks === useCatBlocks ?
@@ -241,11 +243,11 @@ const DebugTimeline = ({
 
     const tickSize = Math.round(100 * zoomLevel);
 
-    const recordingEnd = getKeyRecordingEnd(timestamps, events);
+    const recordingEnd = deferDetails ? 0 : getKeyRecordingEnd(timestamps, events);
     const timestampEnd = Math.max(tickSize, Math.ceil(recordingEnd / tickSize) * tickSize);
-    const timeTicks = generateTimelineCuts(activeThreads, events, timestampEnd, tickSize);
+    const timeTicks = deferDetails ? [] : generateTimelineCuts(activeThreads, events, timestampEnd, tickSize);
 
-    const timestampToIndex = timestamps.reduce((map, item, index) => {
+    const timestampToIndex = deferDetails ? {} : timestamps.reduce((map, item, index) => {
         map[item] = index;
         return map;
     }, {});
@@ -278,11 +280,11 @@ const DebugTimeline = ({
         nextTick - tick > tickSize && !hasNonWaitActivity(activeThreads, tick, nextTick),
     [activeThreads, tickSize]);
 
-    const recorded = getKeyHolds(events, activeTargetName, visibleKeys);
-    const display = prepareKeyHoldDisplay(
+    const recorded = deferDetails ? {holds: [], events: []} : getKeyHolds(events, activeTargetName, visibleKeys);
+    const display = deferDetails ? recorded : prepareKeyHoldDisplay(
         recorded.holds, recorded.events, showRedHolds, timeTicks, tickSize, isGap, recordingEnd
     );
-    const {lanes, generalEvents} = showSeparate ?
+    const {lanes, generalEvents} = showSeparate && !deferDetails ?
         getKeyLanes(display.holds, display.events) : {lanes: [], generalEvents: display.events};
 
     const rulerIndicatorRef = useRef(null);
@@ -333,48 +335,33 @@ const DebugTimeline = ({
                 hidden={minimized}
                 id="debug-timeline-details"
             >
-                <div className={styles.content}>
-                    <div className={styles.debug}>
-                        <div className={styles.categoryListContainer}>
-                            <Category
-                                categories={categories}
-                                eventKeys={lanes.map(lane => lane.key)}
-                            />
-                        </div>
-                        <div>
-                            <Ruler
-                                timeTicks={timeTicks}
-                                currentTick={timestamps[timeFrame]}
-                                tickSize={tickSize}
-                                isGap={isGap}
-                            />
-                            <div className={styles.rows}>
-                                <GridProvider
+                {!deferDetails && (
+                    <div className={styles.content}>
+                        <div className={styles.debug}>
+                            <div className={styles.categoryListContainer}>
+                                <Category
+                                    categories={categories}
+                                    eventKeys={lanes.map(lane => lane.key)}
+                                />
+                            </div>
+                            <div>
+                                <Ruler
                                     timeTicks={timeTicks}
+                                    currentTick={timestamps[timeFrame]}
+                                    tickSize={tickSize}
                                     isGap={isGap}
-                                >
-                                    <div className={styles.eventsGroup}>
-                                        <Row id={'events'}>
-                                            <EventsBarRow
-                                                activeTargetName={activeTargetName}
-                                                events={generalEvents}
-                                                holds={showSeparate ? [] : display.holds}
-                                                timeTicks={timeTicks}
-                                                tickSize={tickSize}
-                                                isGap={isGap}
-                                                timestampEnd={recordingEnd}
-                                                onBroadcastClick={onBroadcastClick}
-                                            />
-                                        </Row>
-                                        {lanes.map(lane => (
-                                            <Row
-                                                key={`key-${lane.key}`}
-                                                id={`key-${lane.key}`}
-                                            >
+                                />
+                                <div className={styles.rows}>
+                                    <GridProvider
+                                        timeTicks={timeTicks}
+                                        isGap={isGap}
+                                    >
+                                        <div className={styles.eventsGroup}>
+                                            <Row id={'events'}>
                                                 <EventsBarRow
                                                     activeTargetName={activeTargetName}
-                                                    events={lane.events}
-                                                    holds={lane.holds}
+                                                    events={generalEvents}
+                                                    holds={showSeparate ? [] : display.holds}
                                                     timeTicks={timeTicks}
                                                     tickSize={tickSize}
                                                     isGap={isGap}
@@ -382,34 +369,51 @@ const DebugTimeline = ({
                                                     onBroadcastClick={onBroadcastClick}
                                                 />
                                             </Row>
+                                            {lanes.map(lane => (
+                                                <Row
+                                                    key={`key-${lane.key}`}
+                                                    id={`key-${lane.key}`}
+                                                >
+                                                    <EventsBarRow
+                                                        activeTargetName={activeTargetName}
+                                                        events={lane.events}
+                                                        holds={lane.holds}
+                                                        timeTicks={timeTicks}
+                                                        tickSize={tickSize}
+                                                        isGap={isGap}
+                                                        timestampEnd={recordingEnd}
+                                                        onBroadcastClick={onBroadcastClick}
+                                                    />
+                                                </Row>
+                                            ))}
+                                        </div>
+                                        {Array.from(activeThreads.entries()).map(([threadId, {periods}]) => (
+                                            <Row
+                                                key={`row-${threadId}`}
+                                                id={threadId}
+                                            >
+                                                <ActiveBarRow
+                                                    threadId={threadId}
+                                                    periods={periods}
+                                                    timeTicks={timeTicks}
+                                                    broadcastsSent={broadcastEventMap.get(threadId) || []}
+                                                    lastTimestamp={timestamps ? timestamps[timestamps.length - 1] : 0}
+                                                    tickSize={tickSize}
+                                                    isGap={isGap}
+                                                    theme={theme}
+                                                    vm={vm}
+                                                    locale={locale}
+                                                    blockLabels={blockLabels}
+                                                    onSelectBar={setFrameRange}
+                                                />
+                                            </Row>
                                         ))}
-                                    </div>
-                                    {Array.from(activeThreads.entries()).map(([threadId, {periods}]) => (
-                                        <Row
-                                            key={`row-${threadId}`}
-                                            id={threadId}
-                                        >
-                                            <ActiveBarRow
-                                                threadId={threadId}
-                                                periods={periods}
-                                                timeTicks={timeTicks}
-                                                broadcastsSent={broadcastEventMap.get(threadId) || []}
-                                                lastTimestamp={timestamps ? timestamps[timestamps.length - 1] : 0}
-                                                tickSize={tickSize}
-                                                isGap={isGap}
-                                                theme={theme}
-                                                vm={vm}
-                                                locale={locale}
-                                                blockLabels={blockLabels}
-                                                onSelectBar={setFrameRange}
-                                            />
-                                        </Row>
-                                    ))}
-                                </GridProvider>
+                                    </GridProvider>
+                                </div>
                             </div>
                         </div>
                     </div>
-                </div>
+                )}
             </div>
         </div>
     );
@@ -434,16 +438,28 @@ DebugTimeline.propTypes = {
     onLocateActiveBullet: PropTypes.func,
     onBroadcastClick: PropTypes.func,
     minimized: PropTypes.bool.isRequired,
+    keyHeld: PropTypes.bool,
     onToggleMinimized: PropTypes.func.isRequired,
     visibleKeys: PropTypes.arrayOf(PropTypes.string).isRequired,
     onSetVisibleKeys: PropTypes.func.isRequired
 };
 
-// Keep automatic prop changes from rebuilding the timeline during a key hold.
-const MemoizedDebugTimeline = React.memo(DebugTimeline, (previous, next) => (
-    next.keyHeld || (Object.keys(previous).length === Object.keys(next).length &&
-        Object.keys(previous).every(key => Object.is(previous[key], next[key])))
-));
+/**
+ * Skip hidden or held timeline updates while keeping collapse and key controls responsive.
+ * @param {object} previous Previously rendered props.
+ * @param {object} next Incoming props.
+ * @returns {boolean} Whether the timeline view can reuse its previous render.
+ */
+const MemoizedDebugTimeline = React.memo(DebugTimeline, (previous, next) => {
+    if (previous.minimized !== next.minimized) return false;
+    if (next.minimized) {
+        return previous.visibleKeys === next.visibleKeys &&
+            previous.onSetVisibleKeys === next.onSetVisibleKeys &&
+            previous.onToggleMinimized === next.onToggleMinimized;
+    }
+    return next.keyHeld || (Object.keys(previous).length === Object.keys(next).length &&
+        Object.keys(previous).every(key => Object.is(previous[key], next[key])));
+});
 
 /**
  * Copy the history visible to the timeline, including reducer-mutated periods.
@@ -480,8 +496,14 @@ const snapshotTimeline = props => {
 class DebugTimelineController extends React.Component {
     constructor (props) {
         super(props);
-        this.state = {display: snapshotTimeline(props)};
-        this.published = props;
+        this.state = {display: props.minimized ? {
+            activeThreads: new Map(),
+            timestamps: [],
+            events: [],
+            timeFrame: props.timeFrame,
+            activeTargetName: props.activeTargetName
+        } : snapshotTimeline(props)};
+        this.published = props.minimized ? null : props;
         this.lastRefresh = Date.now();
         this.refreshTimer = null;
         this.refreshIsImmediate = false;
@@ -505,7 +527,7 @@ class DebugTimelineController extends React.Component {
      * @returns {void}
      */
     componentDidUpdate (previousProps) {
-        if (this.props.keyHeld) {
+        if (this.props.keyHeld || this.props.minimized) {
             clearTimeout(this.refreshTimer);
             this.refreshTimer = null;
             return;
@@ -517,7 +539,8 @@ class DebugTimelineController extends React.Component {
         }
 
         const runtime = this.props.vm.runtime;
-        const immediate = previousProps.keyHeld || this.props.paused || !hasProjectThreads(runtime) ||
+        const immediate = previousProps.keyHeld || previousProps.minimized ||
+            this.props.paused || !hasProjectThreads(runtime) ||
             previousProps.editingTarget !== this.props.editingTarget ||
             previousProps.context !== this.props.context ||
             this.props.numberOfFrames < previousProps.numberOfFrames;
@@ -539,7 +562,7 @@ class DebugTimelineController extends React.Component {
     hasUnpublishedHistory () {
         const previous = this.published;
         const current = this.props;
-        return previous.activeThreads !== current.activeThreads ||
+        return !previous || previous.activeThreads !== current.activeThreads ||
             previous.timestamps !== current.timestamps ||
             previous.events !== current.events ||
             previous.timeFrame !== current.timeFrame ||
@@ -577,7 +600,7 @@ class DebugTimelineController extends React.Component {
      */
     refresh () {
         this.refreshTimer = null;
-        if (this.props.keyHeld) {
+        if (this.props.keyHeld || this.props.minimized) {
             return;
         }
         if (this.waitRefresh && !this.props.paused && hasProjectThreads(this.props.vm.runtime) &&
@@ -601,7 +624,7 @@ class DebugTimelineController extends React.Component {
      * @returns {void}
      */
     checkWaiting () {
-        if (this.props.keyHeld) {
+        if (this.props.keyHeld || this.props.minimized) {
             this.allWaiting = false;
             return;
         }
