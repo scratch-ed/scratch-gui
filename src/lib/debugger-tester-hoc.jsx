@@ -28,17 +28,10 @@ import {
     clearSpritePositions
 } from '../reducers/time-slider.js';
 import {toTimelineEvent} from './timeline-event.js';
+import {WAITING_BLOCK_OPCODES, WAITING_THREAD_STATUSES} from './timeline-wait.js';
 import {createContextWithVm, Context, snapshotFromVm, snapshotFromSb3, runWithContext} from 'itch';
 import omit from 'lodash.omit';
 import bindAll from 'lodash.bindall';
-
-const WAITING_THREAD_STATUSES = new Set([1, 2, 3]);
-const WAITING_BLOCK_OPCODES = new Set([
-    'control_wait',
-    'control_wait_until',
-    'event_broadcastandwait',
-    'sensing_askandwait'
-]);
 
 const isWaitingThread = (thread, sprites, stage) => {
     if (WAITING_THREAD_STATUSES.has(thread.status)) {

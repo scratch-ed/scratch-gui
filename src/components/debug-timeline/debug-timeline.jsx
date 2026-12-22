@@ -7,21 +7,19 @@ import {EVENT_INFO} from './constants.ts';
 import styles from './debug-timeline.css';
 import Category from './category.jsx';
 import PropTypes from 'prop-types';
-import {locateActiveBullet, setTimeFrame, setVisibleKeys} from '../../reducers/time-slider';
+import {locateDebugBullet, setTimeFrame, setVisibleKeys} from '../../reducers/time-slider';
 import EventsBarRow from './events-bar-row.jsx';
 import GridProvider from './grid-provider.jsx';
 import VM from "scratch-vm";
 import {getNonWaitActivityRanges, hasNonWaitActivity} from './timeline-utils.js';
 import {getKeyHolds, getKeyLanes, getKeyRecordingEnd, prepareKeyHoldDisplay} from './key-holds.js';
 import KeySelector from './key-selector.jsx';
+import DebugTimelineControls from '../../containers/debug-timeline-controls.jsx';
+import {areProjectThreadsWaiting, hasProjectThreads} from '../../lib/timeline-wait.js';
 
-const getActiveTargetName = (editingTarget, sprites, stage) => {
-    if (editingTarget === stage.id) {
-        return stage.name;
-    }
-
-    return sprites[editingTarget]?.name;
-};
+// Interval constants for refreshing the timeline and checking waiting threads.
+const REFRESH_INTERVAL = 30000;
+const WAIT_CHECK_INTERVAL = 100;
 
 const getCategories = (activeThreads, hasEvents) => {
     const names = [];
@@ -165,10 +163,10 @@ const createBroadcastEventMap = (events, target) => {
 };
 
 const DebugTimeline = ({
-    vm, paused, activeThreads, zoomLevel, timeFrame, editingTarget, sprites, stage, timestamps, events,
-    locateActive, setFrame, onLocateActiveBullet, onBroadcastClick, visibleKeys, onSetVisibleKeys
+    vm, paused, activeThreads, zoomLevel, timeFrame, activeTargetName, timestamps, events,
+    locateActive, setFrame, onLocateActiveBullet, onBroadcastClick, visibleKeys, onSetVisibleKeys,
+    minimized, onToggleMinimized
 }) => {
-    const activeTargetName = getActiveTargetName(editingTarget, sprites, stage);
     const categories = getCategories(activeThreads, events !== null && events.length > 0);
     const [showRedHolds, setShowRedHolds] = useState(false);
     const [showSeparate, setShowSeparate] = useState(false);
@@ -213,14 +211,17 @@ const DebugTimeline = ({
 
     const rulerIndicatorRef = useRef(null);
     useEffect(() => {
-        if ((locateActive || timeFrame !== -1) && rulerIndicatorRef.current) {
+        if (!minimized && (locateActive || timeFrame !== -1) && rulerIndicatorRef.current) {
             const timer = setTimeout(() => {
+                const container = rulerIndicatorRef.current.querySelector(`.${styles.scrollDetails}`);
                 const rulerIndicator = rulerIndicatorRef.current.querySelector(`.${styles.rulerThumb}`);
-                if (rulerIndicator !== null) {
-                    rulerIndicator.scrollIntoView({
-                        behavior: 'smooth',
-                        block: 'center',
-                        inline: 'center'
+                if (rulerIndicator && container) {
+                    const indicatorRect = rulerIndicator.getBoundingClientRect();
+                    const containerRect = container.getBoundingClientRect();
+                    container.scrollTo({
+                        left: container.scrollLeft + indicatorRect.left - containerRect.left -
+                            (containerRect.width / 2),
+                        behavior: 'smooth'
                     });
                 }
                 if (locateActive) {
@@ -230,7 +231,7 @@ const DebugTimeline = ({
 
             return () => clearTimeout(timer);
         }
-    }, [locateActive, timeFrame, onLocateActiveBullet]);
+    }, [locateActive, timeFrame, onLocateActiveBullet, minimized]);
 
     return (
         <div
@@ -246,8 +247,16 @@ const DebugTimeline = ({
                     showSeparate={showSeparate}
                     onShowSeparateChange={handleShowSeparateChange}
                 />
+                <DebugTimelineControls
+                    minimized={minimized}
+                    onToggleMinimized={onToggleMinimized}
+                />
             </div>
-            <div className={styles.scrollDetails}>
+            <div
+                className={styles.scrollDetails}
+                hidden={minimized}
+                id="debug-timeline-details"
+            >
                 <div className={styles.content}>
                     <div className={styles.debug}>
                         <div className={styles.categoryListContainer}>
@@ -263,7 +272,7 @@ const DebugTimeline = ({
                                 tickSize={tickSize}
                                 isGap={isGap}
                             />
-                            <div style={{position: 'relative', display: 'flex', flexDirection: 'column', gap: '1rem'}}>
+                            <div className={styles.rows}>
                                 <GridProvider
                                     timeTicks={timeTicks}
                                     tickSize={tickSize}
@@ -285,7 +294,6 @@ const DebugTimeline = ({
                                         {lanes.map(lane => (
                                             <Row
                                                 key={`key-${lane.key}`}
-                                                compact
                                                 id={`key-${lane.key}`}
                                             >
                                                 <EventsBarRow
@@ -333,11 +341,7 @@ DebugTimeline.propTypes = {
     paused: PropTypes.bool,
     activeThreads: PropTypes.instanceOf(Map).isRequired,
     timeFrame: PropTypes.number,
-    editingTarget: PropTypes.string,
-    // eslint-disable-next-line react/forbid-prop-types
-    sprites: PropTypes.object.isRequired,
-    // eslint-disable-next-line react/forbid-prop-types
-    stage: PropTypes.object.isRequired,
+    activeTargetName: PropTypes.string,
     setFrame: PropTypes.func,
     timestamps: PropTypes.arrayOf(PropTypes.number),
     events: PropTypes.arrayOf(PropTypes.object),
@@ -345,8 +349,192 @@ DebugTimeline.propTypes = {
     locateActive: PropTypes.bool,
     onLocateActiveBullet: PropTypes.func,
     onBroadcastClick: PropTypes.func,
+    minimized: PropTypes.bool.isRequired,
+    onToggleMinimized: PropTypes.func.isRequired,
     visibleKeys: PropTypes.arrayOf(PropTypes.string).isRequired,
     onSetVisibleKeys: PropTypes.func.isRequired
+};
+
+const MemoizedDebugTimeline = React.memo(DebugTimeline);
+
+/**
+ * Copy the history visible to the timeline, including reducer-mutated periods.
+ * @param {object} props The latest connected debugger state.
+ * @returns {object} An independent display snapshot.
+ */
+const snapshotTimeline = props => ({
+    activeThreads: new Map(Array.from(props.activeThreads, ([id, thread]) => [
+        id,
+        {
+            ...thread,
+            periods: thread.periods.map(period => ({
+                ...period,
+                waitPeriods: (period.waitPeriods || []).map(wait => ({...wait}))
+            }))
+        }
+    ])),
+    timestamps: props.timestamps,
+    events: props.events,
+    timeFrame: props.timeFrame,
+    activeTargetName: props.activeTargetName
+});
+
+/**
+ * Keep recording updates separate from the expensive debug timeline view.
+ */
+class DebugTimelineController extends React.Component {
+    constructor (props) {
+        super(props);
+        this.state = {display: snapshotTimeline(props)};
+        this.published = props;
+        this.lastRefresh = Date.now();
+        this.refreshTimer = null;
+        this.refreshIsImmediate = false;
+        this.waitRefresh = false;
+        this.waitTimer = null;
+        this.allWaiting = false;
+        this.refresh = this.refresh.bind(this);
+        this.checkWaiting = this.checkWaiting.bind(this);
+    }
+
+    /**
+     * Start the interval for checking waiting threads.
+     */
+    componentDidMount () {
+        this.waitTimer = setInterval(this.checkWaiting, WAIT_CHECK_INTERVAL);
+    }
+
+    /**
+     * Handle updates to the component and schedule a refresh if the history has changed.
+     */
+    componentDidUpdate (previousProps) {
+        const historyChanged = this.hasUnpublishedHistory();
+        if (!historyChanged) {
+            return;
+        }
+
+        const runtime = this.props.vm.runtime;
+        const immediate = this.props.paused || !hasProjectThreads(runtime) ||
+            previousProps.editingTarget !== this.props.editingTarget ||
+            previousProps.context !== this.props.context ||
+            this.props.numberOfFrames < previousProps.numberOfFrames;
+        this.scheduleRefresh(immediate);
+    }
+
+    /**
+     * Clear timers when the component is unmounted.
+     */
+    componentWillUnmount () {
+        clearTimeout(this.refreshTimer);
+        clearInterval(this.waitTimer);
+    }
+
+    /**
+     * Compare source references rather than copying history on every dispatch.
+     * @returns {boolean} Whether the displayed history is out of date.
+     */
+    hasUnpublishedHistory () {
+        const previous = this.published;
+        const current = this.props;
+        return previous.activeThreads !== current.activeThreads ||
+            previous.timestamps !== current.timestamps ||
+            previous.events !== current.events ||
+            previous.timeFrame !== current.timeFrame ||
+            previous.editingTarget !== current.editingTarget ||
+            previous.activeTargetName !== current.activeTargetName ||
+            previous.context !== current.context;
+    }
+
+    /**
+     * Schedule one trailing refresh without postponing a continuous stream.
+     * @param {boolean} immediate Whether to refresh after the current VM turn.
+     * @param {boolean} waitOnly Whether the refresh depends on threads still waiting.
+     * @returns {void}
+     */
+    scheduleRefresh (immediate, waitOnly = false) {
+        if (immediate && this.refreshTimer !== null) {
+            if (this.refreshIsImmediate) {
+                this.waitRefresh = this.waitRefresh && waitOnly;
+                return;
+            }
+            clearTimeout(this.refreshTimer);
+            this.refreshTimer = null;
+        }
+        if (this.refreshTimer === null) {
+            const delay = immediate ? 0 : Math.max(0, REFRESH_INTERVAL - (Date.now() - this.lastRefresh));
+            this.refreshIsImmediate = immediate;
+            this.waitRefresh = waitOnly;
+            this.refreshTimer = setTimeout(this.refresh, delay);
+        }
+    }
+
+    /**
+     * Publish the latest complete state after synchronous VM updates finish.
+     * @returns {void}
+     */
+    refresh () {
+        this.refreshTimer = null;
+        if (this.waitRefresh && !this.props.paused && hasProjectThreads(this.props.vm.runtime) &&
+            !areProjectThreadsWaiting(this.props.vm.runtime)) {
+            this.allWaiting = false;
+            this.waitRefresh = false;
+            this.scheduleRefresh(false);
+            return;
+        }
+        this.waitRefresh = false;
+        if (!this.hasUnpublishedHistory()) {
+            return;
+        }
+        this.published = this.props;
+        this.lastRefresh = Date.now();
+        this.setState({display: snapshotTimeline(this.props)});
+    }
+
+    /**
+     * Detect an all-project wait even when no new snapshot is produced.
+     * @returns {void}
+     */
+    checkWaiting () {
+        const runtime = this.props.vm.runtime;
+        const waiting = !this.props.paused && areProjectThreadsWaiting(runtime);
+        if (waiting && !this.allWaiting && this.hasUnpublishedHistory()) {
+            this.scheduleRefresh(true, true);
+        }
+        this.allWaiting = waiting;
+    }
+
+    /**
+     * Render the debug timeline component.
+     * @returns {React.Element} The rendered component.
+     */
+    render () {
+        const {display} = this.state;
+        return (
+            <MemoizedDebugTimeline
+                {...display}
+                locateActive={this.props.locateActive}
+                minimized={this.props.minimized}
+                onBroadcastClick={this.props.onBroadcastClick}
+                onLocateActiveBullet={this.props.onLocateActiveBullet}
+                onSetVisibleKeys={this.props.onSetVisibleKeys}
+                onToggleMinimized={this.props.onToggleMinimized}
+                paused={this.props.paused}
+                setFrame={this.props.setFrame}
+                visibleKeys={this.props.visibleKeys}
+                vm={this.props.vm}
+                zoomLevel={this.props.zoomLevel}
+            />
+        );
+    }
+}
+
+DebugTimelineController.propTypes = {
+    ...DebugTimeline.propTypes,
+    editingTarget: PropTypes.string,
+    // eslint-disable-next-line react/forbid-prop-types
+    context: PropTypes.object,
+    numberOfFrames: PropTypes.number,
+    running: PropTypes.bool
 };
 
 const mapStateToProps = state => ({
@@ -355,20 +543,24 @@ const mapStateToProps = state => ({
     activeThreads: state.scratchGui.timeSlider.activeThreads,
     timeFrame: state.scratchGui.timeSlider.timeFrame,
     editingTarget: state.scratchGui.targets.editingTarget,
-    sprites: state.scratchGui.targets.sprites,
-    stage: state.scratchGui.targets.stage,
+    activeTargetName: state.scratchGui.targets.editingTarget === state.scratchGui.targets.stage.id ?
+        state.scratchGui.targets.stage.name :
+        state.scratchGui.targets.sprites[state.scratchGui.targets.editingTarget]?.name,
+    context: state.scratchGui.timeSlider.context,
+    running: state.scratchGui.vmStatus.running,
     numberOfFrames: state.scratchGui.timeSlider.numberOfFrames,
     timestamps: state.scratchGui.timeSlider.timestamps,
     events: state.scratchGui.timeSlider.events,
     visibleKeys: state.scratchGui.timeSlider.visibleKeys,
-    zoomLevel: state.scratchGui.timeSlider.zoomLevel,
-    locateActive: state.scratchGui.timeSlider.locateActiveBullet,
+    zoomLevel: state.scratchGui.timeSlider.debugZoomLevel,
+    locateActive: state.scratchGui.timeSlider.locateDebugBullet,
 });
 
 const mapDispatchToProps = dispatch => ({
     onSetVisibleKeys: keys => dispatch(setVisibleKeys(keys)),
     setFrame: timeFrame => dispatch(setTimeFrame(timeFrame)),
-    onLocateActiveBullet: locate => dispatch(locateActiveBullet(locate))
+    onLocateActiveBullet: locate => dispatch(locateDebugBullet(locate))
 });
 
-export default connect(mapStateToProps, mapDispatchToProps)(DebugTimeline);
+export {DebugTimeline};
+export default connect(mapStateToProps, mapDispatchToProps)(DebugTimelineController);

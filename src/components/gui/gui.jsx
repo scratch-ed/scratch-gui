@@ -1,7 +1,7 @@
 import classNames from 'classnames';
 import omit from 'lodash.omit';
 import PropTypes from 'prop-types';
-import React, {useState} from 'react';
+import React, {useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {defineMessages, FormattedMessage, injectIntl, intlShape} from 'react-intl';
 import {connect} from 'react-redux';
 import MediaQuery from 'react-responsive';
@@ -16,6 +16,7 @@ import TargetPane from '../../containers/target-pane.jsx';
 import SoundTab from '../../containers/sound-tab.jsx';
 import TestResultsTab from '../../containers/test-results-tab.jsx';
 import TimelineTab from '../../containers/timeline-tab.jsx';
+import DebugTimeline from '../debug-timeline/debug-timeline.jsx';
 import StageWrapper from '../../containers/stage-wrapper.jsx';
 import BroadcastFlowchart from '../broadcast-flowchart/broadcast-flowchart.jsx';
 import GraphContainer from '../graph-container/graph-container.jsx';
@@ -38,32 +39,71 @@ import TelemetryModal from '../telemetry-modal/telemetry-modal.jsx';
 import layout, {STAGE_SIZE_MODES} from '../../lib/layout-constants';
 import {resolveStageSize} from '../../lib/screen-utils';
 import {themeMap} from '../../lib/themes';
+import useCodeTimeline from './use-code-timeline';
 
 import styles from './gui.css';
 import addExtensionIcon from './icon--extensions.svg';
 import codeIcon from './icon--code.svg';
 import costumesIcon from './icon--costumes.svg';
+import graphsIcon from './icon--graphs.svg';
 import soundsIcon from './icon--sounds.svg';
 import testIcon from './icon--test.svg';
 import timeIcon from './icon--time.svg';
+import broadcastIcon from '../timeline/broadcast.png';
 import TimeInterface from '../../containers/time-interface.jsx';
 import {TimeSliderMode, TimeSliderStates} from '../../reducers/time-slider.js';
+import {BLOCKS_TAB_INDEX} from '../../reducers/editor-tab';
 
+/**
+ * Internationalized messages for the GUI component.
+ */
 const messages = defineMessages({
     addExtension: {
         id: 'gui.gui.addExtension',
         description: 'Button to add an extension in the target pane',
         defaultMessage: 'Add Extension'
+    },
+    graphs: {
+        id: 'gui.inspect.graphs',
+        description: 'Show the graphs and gradients in the inspector',
+        defaultMessage: 'Graphs'
+    },
+    broadcast: {
+        id: 'gui.inspect.broadcast',
+        description: 'Show the selected broadcast diagram in the inspector',
+        defaultMessage: 'Broadcast'
+    },
+    broadcastEmpty: {
+        id: 'gui.inspect.broadcastEmpty',
+        description: 'Instruction shown when no broadcast event is selected',
+        defaultMessage: 'Press {icon} in the timeline to see the broadcast of a signal'
     }
 });
+
+const GRAPHS_TAB_INDEX = 1;
+const BROADCAST_TAB_INDEX = 2;
+const DEBUG_VISUAL_TAB_COUNT = 2;
 
 // Cache this value to only retrieve it once the first time.
 // Assume that it doesn't change for a session.
 let isRendererSupported = null;
 
 const GUIComponent = props => {
-    const [isTimelineSplit, setIsTimelineSplit] = useState(false);
     const [selectedBroadcastEvent, setSelectedBroadcastEvent] = useState(null);
+    const [categoryWidth, setCategoryWidth] = useState(null);
+    const [inspectOpen, setInspectOpen] = useState(false);
+    const [inspectVisual, setInspectVisual] = useState('graphs');
+    const [inspectBroadcast, setInspectBroadcast] = useState(null);
+    const [inspectGraphMounted, setInspectGraphMounted] = useState(false);
+    const [timelineMinimized, setTimelineMinimized] = useState(false);
+    const [measuredTimelineHeight, setMeasuredTimelineHeight] = useState(null);
+    const stageColumnRef = useRef(null);
+    const timelineRef = useRef(null);
+    const blocksWrapperRef = useRef(null);
+    const inspectSurfaceRef = useRef(null);
+    const tabBarRef = useRef(null);
+    const previousContextRef = useRef(null);
+    const previousHistoryRef = useRef(null);
 
     const {
         accountNavOpen,
@@ -94,6 +134,9 @@ const GUIComponent = props => {
         costumeLibraryVisible,
         costumesTabVisible,
         timeSliderMode,
+        debugContext,
+        debugEvents,
+        debugTimestamps,
         enableCommunity,
         heatmapVisible,
         intl,
@@ -145,6 +188,117 @@ const GUIComponent = props => {
         vm,
         ...componentProps
     } = omit(props, 'dispatch');
+    const previousModeRef = useRef(timeSliderMode);
+    const {visible: showCodeTimeline, height: codeTimelineHeight} = useCodeTimeline({
+        timeSliderMode, blocksTabVisible, isFullScreen, isPlayerOnly, stageSizeMode, stageColumnRef
+    });
+    const showVisualTabs = timeSliderMode === TimeSliderMode.DEBUG;
+    const returnToCode = !showVisualTabs && previousModeRef.current === TimeSliderMode.DEBUG && timelineTabVisible;
+    const setStageColumnRef = useCallback(element => {
+        stageColumnRef.current = element;
+    }, []);
+    const setBlocksWrapperRef = useCallback(element => {
+        blocksWrapperRef.current = element;
+    }, []);
+    const setTimelineRef = useCallback(element => {
+        timelineRef.current = element;
+    }, []);
+    const getTimelineRect = useCallback(() => (
+        timelineRef.current ? timelineRef.current.getBoundingClientRect() : null
+    ), []);
+    /** Toggle the Code-page timeline between its full view and controls only. */
+    const toggleTimelineMinimized = useCallback(() => {
+        setTimelineMinimized(minimized => !minimized);
+    }, []);
+    /** Return to the workspace and restore focus when leaving the inspector. */
+    const showCode = useCallback(() => {
+        if (inspectSurfaceRef.current && inspectSurfaceRef.current.contains(document.activeElement)) {
+            const codeTab = tabBarRef.current && tabBarRef.current.querySelector('[role="tab"]');
+            if (codeTab) {
+                codeTab.tabIndex = -1;
+                codeTab.focus();
+            }
+        }
+        setInspectOpen(false);
+    }, []);
+    /**
+     * Translate the visible tab index to the existing Redux tab index.
+     * @param {number} index Selected react-tabs index.
+     * @returns {void}
+     */
+    const handleTabSelect = useCallback(index => {
+        if (showVisualTabs && (index === GRAPHS_TAB_INDEX || index === BROADCAST_TAB_INDEX)) {
+            if (index === GRAPHS_TAB_INDEX) setInspectGraphMounted(true);
+            setInspectVisual(index === GRAPHS_TAB_INDEX ? 'graphs' : 'broadcast');
+            setInspectOpen(true);
+            onActivateTab(BLOCKS_TAB_INDEX);
+        } else {
+            setInspectOpen(false);
+            onActivateTab(showVisualTabs && index > BROADCAST_TAB_INDEX ? index - DEBUG_VISUAL_TAB_COUNT : index);
+        }
+    }, [onActivateTab, showVisualTabs]);
+    const openInspectBroadcast = useCallback(event => {
+        setInspectBroadcast(event);
+        setInspectVisual('broadcast');
+        setInspectOpen(true);
+    }, []);
+    /** Clear the selected broadcast and restore focus if its diagram had focus. */
+    const closeInspectBroadcast = useCallback(() => {
+        if (inspectVisual === 'broadcast' && inspectSurfaceRef.current &&
+            inspectSurfaceRef.current.contains(document.activeElement)) {
+            const broadcastTab = tabBarRef.current &&
+                tabBarRef.current.querySelectorAll('[role="tab"]')[BROADCAST_TAB_INDEX];
+            if (broadcastTab) broadcastTab.focus();
+        }
+        setInspectBroadcast(null);
+    }, [inspectVisual]);
+
+    // Leave the Timeline tab when its debug session ends, even if test results keep it available.
+    useLayoutEffect(() => {
+        if (returnToCode) onActivateTab(BLOCKS_TAB_INDEX);
+        previousModeRef.current = timeSliderMode;
+    }, [returnToCode, timeSliderMode, onActivateTab]);
+
+    // Drop a selected diagram when its recording or retained history changes.
+    useEffect(() => {
+        const previousContext = previousContextRef.current;
+        const previousHistory = previousHistoryRef.current;
+        const first = debugTimestamps[0];
+        const last = debugTimestamps[debugTimestamps.length - 1];
+        const historyShrank = previousHistory && debugTimestamps.length &&
+            (first > previousHistory.first || last < previousHistory.last);
+        if (timeSliderMode !== TimeSliderMode.DEBUG) {
+            setTimelineMinimized(false);
+            setInspectOpen(false);
+            setInspectVisual('graphs');
+            setInspectBroadcast(null);
+            setInspectGraphMounted(false);
+        } else if (inspectBroadcast && (
+            previousContext !== debugContext ||
+            !debugEvents.some(event => event.type === 'broadcast' && event.data === inspectBroadcast.data) ||
+            (historyShrank && (inspectBroadcast.timestamp < first || inspectBroadcast.timestamp > last))
+        )) {
+            closeInspectBroadcast();
+        }
+        previousContextRef.current = debugContext;
+        previousHistoryRef.current = debugTimestamps.length ? {first, last} : null;
+    }, [timeSliderMode, debugContext, debugEvents, debugTimestamps, inspectBroadcast, closeInspectBroadcast]);
+    useLayoutEffect(() => {
+        if (!blocksTabVisible || isPlayerOnly) return;
+        const resize = () => {
+            if (timelineRef.current) {
+                setMeasuredTimelineHeight(timelineRef.current.getBoundingClientRect().height);
+            }
+            window.dispatchEvent(new Event('resize'));
+        };
+        resize();
+        if (typeof ResizeObserver === 'undefined' || !blocksWrapperRef.current) return;
+        const observer = new ResizeObserver(resize);
+        observer.observe(blocksWrapperRef.current);
+        if (timelineRef.current) observer.observe(timelineRef.current);
+        return () => observer.disconnect();
+    }, [showCodeTimeline, codeTimelineHeight, categoryWidth, blocksTabVisible, isPlayerOnly,
+        inspectOpen, timelineMinimized]);
     if (children) {
         return <Box {...componentProps}>{children}</Box>;
     }
@@ -164,21 +318,10 @@ const GUIComponent = props => {
 
     const handleBroadcastClick = event => {
         setSelectedBroadcastEvent(event);
-        setIsTimelineSplit(true);
     };
 
     const handleBroadcastClose = () => {
         setSelectedBroadcastEvent(null);
-        setIsTimelineSplit(false);
-    };
-
-    const handleLinechartToggle = show => {
-        if (show) {
-            setSelectedBroadcastEvent(null);
-            setIsTimelineSplit(true);
-        } else {
-            setIsTimelineSplit(false);
-        }
     };
 
     return (<MediaQuery minWidth={layout.fullSizeMinWidth}>{isFullSize => {
@@ -289,99 +432,141 @@ const GUIComponent = props => {
                             <Tabs
                                 forceRenderTabPanel
                                 className={tabClassNames.tabs}
-                                selectedIndex={activeTabIndex}
+                                selectedIndex={returnToCode ? BLOCKS_TAB_INDEX : (showVisualTabs ?
+                                    (blocksTabVisible ?
+                                        (inspectOpen ?
+                                            (inspectVisual === 'graphs' ? GRAPHS_TAB_INDEX : BROADCAST_TAB_INDEX) :
+                                            BLOCKS_TAB_INDEX) :
+                                        activeTabIndex + DEBUG_VISUAL_TAB_COUNT) :
+                                    activeTabIndex)}
                                 selectedTabClassName={tabClassNames.tabSelected}
                                 selectedTabPanelClassName={tabClassNames.tabPanelSelected}
-                                onSelect={onActivateTab}
+                                onSelect={handleTabSelect}
                             >
-                                <TabList className={tabClassNames.tabList}>
-                                    <Tab className={tabClassNames.tab}>
-                                        <img
-                                            draggable={false}
-                                            src={codeIcon}
-                                        />
-                                        <FormattedMessage
-                                            defaultMessage="Code"
-                                            description="Button to get to the code panel"
-                                            id="gui.gui.codeTab"
-                                        />
-                                    </Tab>
-                                    <Tab
-                                        className={tabClassNames.tab}
-                                        onClick={onActivateCostumesTab}
-                                    >
-                                        <img
-                                            draggable={false}
-                                            src={costumesIcon}
-                                        />
-                                        {targetIsStage ? (
-                                            <FormattedMessage
-                                                defaultMessage="Backdrops"
-                                                description="Button to get to the backdrops panel"
-                                                id="gui.gui.backdropsTab"
+                                <div
+                                    ref={tabBarRef}
+                                    className={styles.tabBar}
+                                >
+                                    <TabList className={tabClassNames.tabList}>
+                                        <Tab className={tabClassNames.tab}>
+                                            <img
+                                                draggable={false}
+                                                src={codeIcon}
                                             />
-                                        ) : (
                                             <FormattedMessage
-                                                defaultMessage="Costumes"
-                                                description="Button to get to the costumes panel"
-                                                id="gui.gui.costumesTab"
+                                                defaultMessage="Code"
+                                                description="Button to get to the code panel"
+                                                id="gui.gui.codeTab"
                                             />
+                                        </Tab>
+                                        {showVisualTabs && (
+                                            <Tab className={tabClassNames.tab}>
+                                                <img
+                                                    draggable={false}
+                                                    src={graphsIcon}
+                                                />
+                                                {intl.formatMessage(messages.graphs)}
+                                            </Tab>
                                         )}
-                                    </Tab>
-                                    <Tab
-                                        className={tabClassNames.tab}
-                                        onClick={onActivateSoundsTab}
+                                        {showVisualTabs && (
+                                            <Tab className={tabClassNames.tab}>
+                                                <img
+                                                    draggable={false}
+                                                    src={broadcastIcon}
+                                                />
+                                                {intl.formatMessage(messages.broadcast)}
+                                            </Tab>
+                                        )}
+                                        <Tab
+                                            className={tabClassNames.tab}
+                                            onClick={onActivateCostumesTab}
+                                        >
+                                            <img
+                                                draggable={false}
+                                                src={costumesIcon}
+                                            />
+                                            {targetIsStage ? (
+                                                <FormattedMessage
+                                                    defaultMessage="Backdrops"
+                                                    description="Button to get to the backdrops panel"
+                                                    id="gui.gui.backdropsTab"
+                                                />
+                                            ) : (
+                                                <FormattedMessage
+                                                    defaultMessage="Costumes"
+                                                    description="Button to get to the costumes panel"
+                                                    id="gui.gui.costumesTab"
+                                                />
+                                            )}
+                                        </Tab>
+                                        <Tab
+                                            className={tabClassNames.tab}
+                                            onClick={onActivateSoundsTab}
+                                        >
+                                            <img
+                                                className={styles.soundsTabIcon}
+                                                draggable={false}
+                                                src={soundsIcon}
+                                            />
+                                            <FormattedMessage
+                                                defaultMessage="Sounds"
+                                                description="Button to get to the sounds panel"
+                                                id="gui.gui.soundsTab"
+                                            />
+                                        </Tab>
+                                        {timelineActive &&
+                                            <Tab
+                                                className={tabClassNames.tab}
+                                                onClick={onActivateTimelineTab}
+                                            >
+                                                <img
+                                                    draggable={false}
+                                                    src={timeIcon}
+                                                />
+                                                <FormattedMessage
+                                                    defaultMessage="Timeline"
+                                                    description="Button to get to the timeline panel"
+                                                    id="gui.gui.timelineTab"
+                                                />
+                                            </Tab>
+                                        }
+                                        {testsLoaded &&
+                                            <Tab
+                                                className={tabClassNames.tab}
+                                                onClick={onActivateTestResultsTab}
+                                            >
+                                                <img
+                                                    draggable={false}
+                                                    src={testIcon}
+                                                />
+                                                <FormattedMessage
+                                                    defaultMessage="Test Results"
+                                                    description="Button to get to the test results panel"
+                                                    id="gui.gui.testResultsTab"
+                                                />
+                                            </Tab>
+                                        }
+                                    </TabList>
+                                </div>
+                                <TabPanel
+                                    className={classNames(tabClassNames.tabPanel, {
+                                        [styles.workspacePanelVisible]:
+                                            showVisualTabs && blocksTabVisible && inspectOpen
+                                    })}
+                                >
+                                    <Box
+                                        className={styles.blocksWrapper}
+                                        componentRef={setBlocksWrapperRef}
+                                        id="inspect-workspace"
                                     >
-                                        <img
-                                            draggable={false}
-                                            src={soundsIcon}
-                                        />
-                                        <FormattedMessage
-                                            defaultMessage="Sounds"
-                                            description="Button to get to the sounds panel"
-                                            id="gui.gui.soundsTab"
-                                        />
-                                    </Tab>
-                                    {timelineActive &&
-                                        <Tab
-                                            className={tabClassNames.tab}
-                                            onClick={onActivateTimelineTab}
-                                        >
-                                            <img
-                                                draggable={false}
-                                                src={timeIcon}
-                                            />
-                                            <FormattedMessage
-                                                defaultMessage="Timeline"
-                                                description="Button to get to the timeline panel"
-                                                id="gui.gui.timelineTab"
-                                            />
-                                        </Tab>
-                                    }
-                                    {testsLoaded &&
-                                        <Tab
-                                            className={tabClassNames.tab}
-                                            onClick={onActivateTestResultsTab}
-                                        >
-                                            <img
-                                                draggable={false}
-                                                src={testIcon}
-                                            />
-                                            <FormattedMessage
-                                                defaultMessage="Test Results"
-                                                description="Button to get to the test results panel"
-                                                id="gui.gui.testResultsTab"
-                                            />
-                                        </Tab>
-                                    }
-                                </TabList>
-                                <TabPanel className={tabClassNames.tabPanel}>
-                                    <Box className={styles.blocksWrapper}>
                                         <Blocks
                                             key={`${blocksId}/${theme}`}
                                             canUseCloud={canUseCloud}
                                             grow={1}
+                                            getTimelineRect={getTimelineRect}
                                             isVisible={blocksTabVisible}
+                                            onToolboxCategoryActivation={showCode}
+                                            onWorkspaceReady={setCategoryWidth}
                                             options={{
                                                 media: `${basePath}static/${themeMap[theme].blocksMediaFolder}/`
                                             }}
@@ -389,6 +574,74 @@ const GUIComponent = props => {
                                             theme={theme}
                                             vm={vm}
                                         />
+                                        {/* DebugTimeline in the Code tab */}
+                                        {showCodeTimeline && categoryWidth !== null &&
+                                            <Box
+                                                className={styles.codeTimeline}
+                                                componentRef={setTimelineRef}
+                                                style={{
+                                                    height: timelineMinimized ? 'auto' : codeTimelineHeight,
+                                                    [isRtl ? 'right' : 'left']: categoryWidth
+                                                }}
+                                            >
+                                                <DebugTimeline
+                                                    minimized={timelineMinimized}
+                                                    onBroadcastClick={openInspectBroadcast}
+                                                    onToggleMinimized={toggleTimelineMinimized}
+                                                />
+                                            </Box>
+                                        }
+                                        {timeSliderMode === TimeSliderMode.DEBUG && categoryWidth !== null &&
+                                            <div
+                                                aria-hidden={!showCodeTimeline || !inspectOpen}
+                                                ref={inspectSurfaceRef}
+                                                className={classNames(styles.inspectSurface, {
+                                                    [styles.inspectSurfaceHidden]: !showCodeTimeline || !inspectOpen
+                                                })}
+                                                style={{
+                                                    bottom: `${measuredTimelineHeight || 0}px`,
+                                                    [isRtl ? 'right' : 'left']: categoryWidth
+                                                }}
+                                            >
+                                                <div className={styles.inspectContent}>
+                                                    {inspectGraphMounted && <div
+                                                        aria-hidden={inspectVisual !== 'graphs'}
+                                                        className={classNames(styles.inspectGraph, {
+                                                            [styles.inspectGraphHidden]: inspectVisual !== 'graphs'
+                                                        })}
+                                                    >
+                                                        <GraphContainer
+                                                            onClose={showCode}
+                                                        />
+                                                    </div>}
+                                                    {showCodeTimeline && inspectOpen &&
+                                                        inspectVisual === 'broadcast' && inspectBroadcast && (
+                                                        <BroadcastFlowchart
+                                                            broadcastEvent={inspectBroadcast}
+                                                            onClose={closeInspectBroadcast}
+                                                        />
+                                                    )}
+                                                    {showCodeTimeline && inspectOpen &&
+                                                        inspectVisual === 'broadcast' && !inspectBroadcast && (
+                                                        <p className={styles.broadcastEmpty}>
+                                                            <FormattedMessage
+                                                                {...messages.broadcastEmpty}
+                                                                values={{
+                                                                    icon: (
+                                                                        <img
+                                                                            alt={intl.formatMessage(messages.broadcast)}
+                                                                            className={styles.broadcastEmptyIcon}
+                                                                            draggable={false}
+                                                                            src={broadcastIcon}
+                                                                        />
+                                                                    )
+                                                                }}
+                                                            />
+                                                        </p>
+                                                    )}
+                                                </div>
+                                            </div>
+                                        }
                                     </Box>
                                     <Box className={styles.extensionButtonContainer}>
                                         <button
@@ -407,6 +660,18 @@ const GUIComponent = props => {
                                         <Watermark />
                                     </Box>
                                 </TabPanel>
+                                {showVisualTabs && (
+                                    <TabPanel
+                                        aria-owns="inspect-workspace"
+                                        className={classNames(tabClassNames.tabPanel, styles.inspectTabPanel)}
+                                    />
+                                )}
+                                {showVisualTabs && (
+                                    <TabPanel
+                                        aria-owns="inspect-workspace"
+                                        className={classNames(tabClassNames.tabPanel, styles.inspectTabPanel)}
+                                    />
+                                )}
                                 <TabPanel className={tabClassNames.tabPanel}>
                                     {costumesTabVisible ? <CostumeTab vm={vm} /> : null}
                                 </TabPanel>
@@ -418,21 +683,14 @@ const GUIComponent = props => {
                                         {timelineTabVisible ?
                                             <Box className={styles.splitTimelineContainer}>
                                                 <Box className={styles.timelineTop}>
-                                                    <TimelineTab vm={vm} onBroadcastClick={handleBroadcastClick} onLinechartToggle={handleLinechartToggle} isTimelineSplit={isTimelineSplit} />
+                                                    <TimelineTab onBroadcastClick={handleBroadcastClick} />
                                                 </Box>
-                                                {isTimelineSplit && (
+                                                {selectedBroadcastEvent && (
                                                     <Box className={styles.timelineBottom}>
-                                                        {selectedBroadcastEvent ? (
-                                                            <BroadcastFlowchart
-                                                                broadcastEvent={selectedBroadcastEvent}
-                                                                onClose={handleBroadcastClose}
-                                                            />
-                                                        ) : (
-                                                            <GraphContainer
-                                                                onClose={() => handleLinechartToggle(false)}
-                                                            />
-                                                        )
-                                                        }
+                                                        <BroadcastFlowchart
+                                                            broadcastEvent={selectedBroadcastEvent}
+                                                            onClose={handleBroadcastClose}
+                                                        />
                                                     </Box>
                                                 )}
                                             </Box>
@@ -450,7 +708,10 @@ const GUIComponent = props => {
                                 <Backpack host={backpackHost} />
                             ) : null}
                         </Box>
-                        <Box className={classNames(styles.stageAndTargetWrapper, styles[stageSize])}>
+                        <Box
+                            className={classNames(styles.stageAndTargetWrapper, styles[stageSize])}
+                            componentRef={setStageColumnRef}
+                        >
                             <StageWrapper
                                 isFullScreen={isFullScreen}
                                 isRendererSupported={isRendererSupported}
@@ -503,6 +764,11 @@ GUIComponent.propTypes = {
     costumesTabVisible: PropTypes.bool,
     debuggerTabVisible: PropTypes.bool,
     timeSliderMode: PropTypes.oneOf(TimeSliderStates),
+    // eslint-disable-next-line react/forbid-prop-types
+    debugContext: PropTypes.object,
+    // eslint-disable-next-line react/forbid-prop-types
+    debugEvents: PropTypes.arrayOf(PropTypes.object),
+    debugTimestamps: PropTypes.arrayOf(PropTypes.number),
     enableCommunity: PropTypes.bool,
     heatmapVisible: PropTypes.bool,
     intl: intlShape.isRequired,
@@ -575,11 +841,16 @@ GUIComponent.defaultProps = {
     isTotallyNormal: false,
     loading: false,
     showComingSoon: false,
-    stageSizeMode: STAGE_SIZE_MODES.large
+    stageSizeMode: STAGE_SIZE_MODES.large,
+    debugEvents: [],
+    debugTimestamps: []
 };
 
 const mapStateToProps = state => ({
     timeSliderMode: state.scratchGui.timeSlider.timeSliderMode,
+    debugContext: state.scratchGui.timeSlider.context,
+    debugEvents: state.scratchGui.timeSlider.events,
+    debugTimestamps: state.scratchGui.timeSlider.timestamps,
     // This is the button's mode, as opposed to the actual current state
     blocksId: state.scratchGui.timeTravel.year.toString(),
     stageSizeMode: state.scratchGui.stageSize.stageSize,

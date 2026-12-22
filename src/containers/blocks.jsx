@@ -18,6 +18,7 @@ import {BLOCKS_DEFAULT_SCALE, STAGE_DISPLAY_SIZES} from '../lib/layout-constants
 import DropAreaHOC from '../lib/drop-area-hoc.jsx';
 import DragConstants from '../lib/drag-constants';
 import defineDynamicBlock from '../lib/define-dynamic-block';
+import reserveTimelineSpace from '../lib/code-timeline-workspace';
 import {DEFAULT_THEME, getColorsForTheme, themeMap} from '../lib/themes';
 import {injectExtensionBlockTheme, injectExtensionCategoryTheme} from '../lib/themes/blockHelpers';
 
@@ -57,6 +58,7 @@ class Blocks extends React.Component {
             'detachVM',
             'getToolboxXML',
             'handleCategorySelected',
+            'handleToolboxCategoryActivation',
             'handleConnectionModalStart',
             'handleDrop',
             'handleStatusButtonUpdate',
@@ -78,6 +80,7 @@ class Blocks extends React.Component {
             'onVisualReport',
             'onWorkspaceUpdate',
             'onWorkspaceMetricsChange',
+            'reportCategoryWidth',
             'setBlocks',
             'setLocale'
         ]);
@@ -110,6 +113,17 @@ class Blocks extends React.Component {
             {rtl: this.props.isRtl, toolbox: this.props.toolboxXML, colours: getColorsForTheme(this.props.theme)}
         );
         this.workspace = this.ScratchBlocks.inject(this.blocks, workspaceConfig);
+        const toolbox = this.workspace.getToolbox();
+        this.toolboxElement = toolbox && toolbox.HtmlDiv;
+        if (this.toolboxElement) {
+            this.toolboxElement.addEventListener('mouseup', this.handleToolboxCategoryActivation);
+            this.toolboxElement.addEventListener('touchend', this.handleToolboxCategoryActivation);
+        }
+        if (this.props.getTimelineRect) {
+            reserveTimelineSpace(this.workspace, this.props.getTimelineRect);
+        }
+        this.reportCategoryWidth();
+        window.addEventListener('resize', this.reportCategoryWidth);
 
         // Register buttons under new callback keys for creating variables,
         // lists, and procedures from extensions.
@@ -199,12 +213,44 @@ class Blocks extends React.Component {
         }
     }
     componentWillUnmount () {
+        window.removeEventListener('resize', this.reportCategoryWidth);
+        if (this.toolboxElement) {
+            this.toolboxElement.removeEventListener('mouseup', this.handleToolboxCategoryActivation);
+            this.toolboxElement.removeEventListener('touchend', this.handleToolboxCategoryActivation);
+        }
         this.detachVM();
         this.workspace.dispose();
         clearTimeout(this.toolboxUpdateTimeout);
 
         // Clear the flyout blocks so that they can be recreated on mount.
         this.props.vm.clearFlyoutBlocks();
+    }
+    /**
+     * Notify the parent when a user activates a toolbox category.
+     * @param {Event} event Toolbox mouse or touch event.
+     * @returns {void} Leaves Blockly's own category handling unchanged.
+     */
+    handleToolboxCategoryActivation (event) {
+        if (event.type === 'mouseup' && event.button !== 0) return;
+        if (event.target.closest('.scratchCategoryMenuItem') && !this.workspace.isDragging() &&
+            this.props.onToolboxCategoryActivation) {
+            this.props.onToolboxCategoryActivation();
+        }
+    }
+    /**
+     * Report the category column width to the Code layout.
+     * @returns {void} Updates the parent when a callback is provided.
+     */
+    reportCategoryWidth () {
+        const toolbox = this.workspace.getToolbox();
+        const flyout = this.workspace.getFlyout();
+        if (this.props.onWorkspaceReady && toolbox && flyout) {
+            const injectionDiv = this.workspace.getParentSvg().parentNode;
+            const border = window.getComputedStyle(injectionDiv)[
+                this.props.isRtl ? 'borderRightWidth' : 'borderLeftWidth'
+            ];
+            this.props.onWorkspaceReady(toolbox.getWidth() - flyout.getWidth() + parseFloat(border));
+        }
     }
     overrideBlocklyMethods () {
         this.ScratchBlocks.WorkspaceSvg.prototype.indicateBlock = function (id, isIndicated, color) {
@@ -262,6 +308,7 @@ class Blocks extends React.Component {
         const categoryId = this.workspace.toolbox_.getSelectedCategoryId();
         const offset = this.workspace.toolbox_.getCategoryScrollOffset();
         this.workspace.updateToolbox(this.props.toolboxXML);
+        this.reportCategoryWidth();
         this._renderedToolboxXML = this.props.toolboxXML;
 
         // In order to catch any changes that mutate the toolbox during "normal runtime"
@@ -608,6 +655,9 @@ class Blocks extends React.Component {
             updateMetrics: updateMetricsProp,
             useCatBlocks,
             workspaceMetrics,
+            getTimelineRect,
+            onWorkspaceReady,
+            onToolboxCategoryActivation,
             ...props
         } = this.props;
         /* eslint-enable no-unused-vars */
@@ -653,6 +703,9 @@ class Blocks extends React.Component {
 }
 
 Blocks.propTypes = {
+    getTimelineRect: PropTypes.func,
+    onWorkspaceReady: PropTypes.func,
+    onToolboxCategoryActivation: PropTypes.func,
     anyModalVisible: PropTypes.bool,
     canUseCloud: PropTypes.bool,
     customProceduresVisible: PropTypes.bool,

@@ -6,11 +6,14 @@ import Icon from './icon.jsx';
 
 const CategoryItem = ({category, eventKeys}) => {
     const colorClass = styles[category.color];
+    const broadcastName = category.id === EVENT_TYPES.BROADCAST ? category.options.broadcastName.value : null;
+    const label = broadcastName ? `${category.name}: ${broadcastName}` : category.name;
 
     return (
         <div className={styles.categoryGroup}>
             <div
                 className={styles.categoryItem}
+                title={label}
                 style={{
                     height: `${TRACK_HEIGHT}px`,
                     minHeight: `${TRACK_HEIGHT}px`
@@ -23,22 +26,18 @@ const CategoryItem = ({category, eventKeys}) => {
                 />
             </div>
             <div className={styles.categoryItemText}>
-                <span>{category.name}</span>
-                {category.id === EVENT_TYPES.BROADCAST &&
-                    <div
-                        className={styles.categoryItemBroadcast}
-                        title={category.options.broadcastName.value}
-                    >
-                        <span>{category.options.broadcastName.value}</span>
-                    </div>
-                }
+                <span className={styles.categoryItemLabel}>{label}</span>
             </div>
             <div
                 className={`${styles.categoryItemColor} ${colorClass}`}
             />
             </div>
             {category.id === EVENT_TYPES.EVENTS && eventKeys.map(key => (
-                <div key={key} className={styles.categorySubrow}>
+                <div
+                    key={key}
+                    className={styles.categorySubrow}
+                    style={{height: `${TRACK_HEIGHT}px`}}
+                >
                     {key}
                 </div>
             ))}

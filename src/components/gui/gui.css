@@ -72,12 +72,23 @@
     flex-direction: column;
 }
 
-.tab-list {
-    height: $stage-menu-height;
-    width: 250px; /* Match width of the toolbox */
+.tab-bar {
     display: flex;
     align-items: flex-end;
     flex-shrink: 0;
+    min-width: 0;
+}
+
+.tab-list {
+    height: $stage-menu-height;
+    width: max-content;
+    display: flex;
+    align-items: flex-end;
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
 
     font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
     font-weight: 500;
@@ -86,6 +97,10 @@
     /* Overrides for react-tabs styling */
     margin: 0 !important;
     border-bottom: 0 !important;
+}
+
+.tab-list::-webkit-scrollbar {
+    display: none;
 }
 
 .tab {
@@ -137,8 +152,13 @@
     z-index: 1;
 }
 
-.tab:hover {
+.tab:not(.is-selected):not([aria-disabled="true"]):hover {
   background-color: $ui-primary;
+}
+
+.tab[aria-disabled="true"] {
+    opacity: 0.5;
+    cursor: default;
 }
 
 .tab.is-selected {
@@ -166,7 +186,7 @@
     transform: scaleX(-1);
 }
 
-[dir="rtl"] .tab:nth-of-type(3) img {
+[dir="rtl"] .tab .sounds-tab-icon {
     transform: scaleX(-1);
 }
 
@@ -208,9 +228,90 @@
     display: flex;
 }
 
+/* Keep the Blockly workspace mounted and visible under the Inspect overlay. */
+.tab-panel.workspace-panel-visible {
+    display: flex;
+}
+
+.inspect-tab-panel.is-selected {
+    position: absolute;
+    width: 0;
+    height: 0;
+}
+
 .blocks-wrapper {
     flex-grow: 1;
     position: relative;
+    min-width: 0;
+    min-height: 0;
+}
+
+.inspect-surface {
+    position: absolute;
+    top: 0;
+    right: 0;
+    z-index: 40;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    background: $ui-white;
+    border: 1px solid $ui-black-transparent;
+}
+
+[dir="rtl"] .inspect-surface {
+    left: 0;
+}
+
+.inspect-surface-hidden,
+.inspect-graph-hidden {
+    visibility: hidden;
+    pointer-events: none;
+}
+
+.inspect-content {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+}
+
+.inspect-graph {
+    position: absolute;
+    inset: 0;
+}
+
+.broadcast-empty {
+    height: 100%;
+    margin: 0;
+    padding: 1rem;
+    display: grid;
+    place-items: center;
+    color: $text-primary;
+    text-align: center;
+}
+
+.broadcast-empty-icon {
+    width: 1rem;
+    height: 1rem;
+    vertical-align: middle;
+}
+
+.code-timeline {
+    position: absolute;
+    bottom: 0;
+    right: 0;
+    /* Blockly's workspace scrollbar uses z-index 20. */
+    z-index: 41;
+    display: flex;
+    flex-direction: column;
+    max-height: 50%;
+    min-width: 0;
+    border: 1px solid $ui-black-transparent;
+    background: $ui-white;
+}
+
+[dir="rtl"] .code-timeline {
+    left: 0;
 }
 
 .stage-and-target-wrapper {

@@ -19,6 +19,10 @@ const ZOOM_IN = 'scratch-gui/time-slider/ZOOM_IN';
 const ZOOM_OUT = 'scratch-gui/time-slider/ZOOM_OUT';
 const ZOOM_RESET = 'scratch-gui/time-slider/ZOOM_RESET';
 const LOCATE_ACTIVE_BULLET = 'scratch-gui/time-slider/LOCATE_ACTIVE_BULLET';
+const DEBUG_ZOOM_IN = 'scratch-gui/time-slider/DEBUG_ZOOM_IN';
+const DEBUG_ZOOM_OUT = 'scratch-gui/time-slider/DEBUG_ZOOM_OUT';
+const DEBUG_ZOOM_RESET = 'scratch-gui/time-slider/DEBUG_ZOOM_RESET';
+const LOCATE_DEBUG_BULLET = 'scratch-gui/time-slider/LOCATE_DEBUG_BULLET';
 const SET_EXPORT_TRIGGER = 'scratch-gui/time-slider/SET_EXPORT_TRIGGER';
 const SET_HEATMAP_VISIBLE = 'scratch-gui/time-slider/SET_HEATMAP_VISIBLE';
 const SET_SPRITE_POSITIONS = 'scratch-gui/time-slider/SET_SPRITE_POSITIONS';
@@ -49,10 +53,12 @@ const initialState = {
     removeFuture: false,
     timeFrame: 0,
     zoomLevel: 1,
+    debugZoomLevel: 1,
     minZoomLevel: 0.1,
     maxZoomLevel: 2,
     zoomStep: 0.1,
     locateActiveBullet: false,
+    locateDebugBullet: false,
     exportTrigger: false,
     heatmapVisible: false,
     spritePositions: [],
@@ -222,6 +228,22 @@ const reducer = function (state, action) {
     case LOCATE_ACTIVE_BULLET:
         return Object.assign({}, state, {
             locateActiveBullet: action.locateActiveBullet
+        });
+    case DEBUG_ZOOM_IN:
+        return Object.assign({}, state, {
+            debugZoomLevel: Math.max(state.debugZoomLevel - state.zoomStep, state.minZoomLevel)
+        });
+    case DEBUG_ZOOM_OUT:
+        return Object.assign({}, state, {
+            debugZoomLevel: Math.min(state.debugZoomLevel + state.zoomStep, state.maxZoomLevel)
+        });
+    case DEBUG_ZOOM_RESET:
+        return Object.assign({}, state, {
+            debugZoomLevel: 1
+        });
+    case LOCATE_DEBUG_BULLET:
+        return Object.assign({}, state, {
+            locateDebugBullet: action.locateDebugBullet
         });
     case SET_EXPORT_TRIGGER:
         return Object.assign({}, state, {
@@ -405,6 +427,39 @@ const locateActiveBullet = function (locate = true) {
     };
 };
 
+/**
+ * Zoom in on the debug timeline.
+ * @returns {object} Debug zoom-in action.
+ */
+const debugZoomIn = function () {
+    return {type: DEBUG_ZOOM_IN};
+};
+
+/**
+ * Zoom out on the debug timeline.
+ * @returns {object} Debug zoom-out action.
+ */
+const debugZoomOut = function () {
+    return {type: DEBUG_ZOOM_OUT};
+};
+
+/**
+ * Reset the debug timeline's zoom.
+ * @returns {object} Debug zoom-reset action.
+ */
+const debugZoomReset = function () {
+    return {type: DEBUG_ZOOM_RESET};
+};
+
+/**
+ * Request or clear a marker-centering action on the debug timeline.
+ * @param {boolean} locate Whether the debug marker should be centered.
+ * @returns {object} Debug marker-centering action.
+ */
+const locateDebugBullet = function (locate = true) {
+    return {type: LOCATE_DEBUG_BULLET, locateDebugBullet: locate};
+};
+
 const resetExportTrigger = function () {
     return {
         type: SET_EXPORT_TRIGGER,
@@ -479,6 +534,10 @@ export {
     zoomOut,
     zoomReset,
     locateActiveBullet,
+    debugZoomIn,
+    debugZoomOut,
+    debugZoomReset,
+    locateDebugBullet,
     resetExportTrigger,
     triggerExportLogs,
     setHeatmapVisible,

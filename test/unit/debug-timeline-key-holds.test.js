@@ -7,6 +7,16 @@ const reaction = (id, sprites, key = 'A') => ({
     type: 'key', data: {key}, sprites, keyInputId: id
 });
 
+test('shows a key reaction without its internal down and up markers', () => {
+    const keyEvent = reaction(1, ['Sprite']);
+    const events = [
+        transition('A', true, 1, 10),
+        keyEvent,
+        transition('A', false, 2, 20)
+    ];
+    expect(getKeyHolds(events, 'Sprite').events).toEqual([keyEvent]);
+});
+
 test('hides only repeated nonreactions and counts physical keydowns once', () => {
     const first = reaction(1, []);
     const ignored = reaction(2, ['Other']);

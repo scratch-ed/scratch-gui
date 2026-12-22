@@ -15,6 +15,9 @@
 }
 
 .header {
+    max-height: 50%;
+    overflow: auto;
+    flex-shrink: 0;
     margin-bottom: 1rem;
     padding-bottom: 0.5rem;
     border-bottom: 1px solid #ddd;
@@ -26,6 +29,7 @@
 }
 
 .headerLeft {
+    min-width: 0;
     display: flex;
     align-items: center;
     gap: 1rem;
@@ -41,7 +45,7 @@
 .controls {
     display: flex;
     flex-direction: column;
-    gap: 15px;
+    gap: 2px;
     flex: 1;
 }
 
@@ -54,8 +58,7 @@
     font-size: 12px;
     font-weight: 500;
     border-radius: 4px;
-    transition: all 0.2s ease;
-    margin-bottom: 15px;
+    transition: background-color 0.2s ease, color 0.2s ease;
     width: fit-content;
 }
 
