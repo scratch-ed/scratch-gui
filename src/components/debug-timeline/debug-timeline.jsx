@@ -15,15 +15,15 @@ import {getNonWaitActivityRanges, hasNonWaitActivity} from './timeline-utils.js'
 import {getKeyHolds, getKeyLanes, getKeyRecordingEnd, prepareKeyHoldDisplay} from './key-holds.js';
 import KeySelector from './key-selector.jsx';
 import DebugTimelineControls from '../../containers/debug-timeline-controls.jsx';
-import {areProjectThreadsWaiting, hasProjectThreads} from '../../lib/timeline-wait.js';
+import {hasProjectThreads} from '../../lib/timeline-wait.js';
 import {addBlockSections} from './block-sections.js';
 import {getBlockLabels} from './block-labels.js';
 import {isTimeTravel2020} from '../../reducers/time-travel';
 import log from '../../lib/log';
 
-// Interval constants for refreshing the timeline and checking waiting threads.
-const REFRESH_INTERVAL = 30000;
-const WAIT_CHECK_INTERVAL = 100;
+// Refresh intervals for the debug timeline based on activity state
+const ACTIVE_REFRESH_INTERVAL = 10000;
+const IDLE_REFRESH_DELAY = 1000;
 
 const getCategories = (activeThreads, hasEvents) => {
     const names = [];
@@ -226,19 +226,19 @@ const DebugTimeline = ({
             labels = getBlockLabels(target, Array.from(ids), locale, useCatBlocks, labelCache.current.labels);
         } catch (error) {
             log.warn('Failed to prepare timeline block labels:', error);
+            return;
         }
         setLabelState({
             labels: labels,
+            vm: vm,
             locale: locale,
             editingTarget: editingTarget,
-            targetRevision: targetRevision,
-            projectRevision: projectRevision,
             useCatBlocks: useCatBlocks
         });
     }, [activeThreads, vm, editingTarget, targetRevision, projectRevision, locale, useCatBlocks, deferDetails]);
-    const blockLabels = labelState && labelState.locale === locale && labelState.editingTarget === editingTarget &&
-        labelState.targetRevision === targetRevision && labelState.projectRevision === projectRevision &&
-        labelState.useCatBlocks === useCatBlocks ?
+    // Keep compatible labels visible until the replacement map is ready.
+    const blockLabels = labelState && labelState.vm === vm && labelState.locale === locale &&
+        labelState.editingTarget === editingTarget && labelState.useCatBlocks === useCatBlocks ?
         labelState.labels : new Map();
 
     const tickSize = Math.round(100 * zoomLevel);
@@ -458,7 +458,7 @@ const MemoizedDebugTimeline = React.memo(DebugTimeline, (previous, next) => {
             previous.onToggleMinimized === next.onToggleMinimized;
     }
     return next.keyHeld || (Object.keys(previous).length === Object.keys(next).length &&
-        Object.keys(previous).every(key => Object.is(previous[key], next[key])));
+        Object.keys(previous).every(key => key === 'keyHeld' || Object.is(previous[key], next[key])));
 });
 
 /**
@@ -486,12 +486,19 @@ const snapshotTimeline = props => {
         timestamps: props.timestamps,
         events: props.events,
         timeFrame: props.timeFrame,
-        activeTargetName: props.activeTargetName
+        activeTargetName: props.activeTargetName,
+        targetRevision: props.targetRevision
     };
 };
 
 /**
- * Keep recording updates separate from the expensive debug timeline view.
+ * Controller for managing the debug timeline display state.
+ * Handles efficient updates and rendering of the debug timeline based on the current state and VM activity.
+ * Rendering occurs when:
+ * - The timeline is not minimized.
+ * - The debugger is paused.
+ * - The idle refresh period has elapsed.
+ * - The active refresh period has elapsed.
  */
 class DebugTimelineController extends React.Component {
     constructor (props) {
@@ -501,24 +508,29 @@ class DebugTimelineController extends React.Component {
             timestamps: [],
             events: [],
             timeFrame: props.timeFrame,
-            activeTargetName: props.activeTargetName
+            activeTargetName: props.activeTargetName,
+            targetRevision: props.targetRevision
         } : snapshotTimeline(props)};
         this.published = props.minimized ? null : props;
         this.lastRefresh = Date.now();
         this.refreshTimer = null;
-        this.refreshIsImmediate = false;
-        this.waitRefresh = false;
-        this.waitTimer = null;
-        this.allWaiting = false;
+        this.refreshKind = null;
+        this.refreshDeadline = null;
+        this.runSignal = props.running;
+        this.idleSince = this.runSignal || hasProjectThreads(props.vm.runtime) ? null : Date.now();
+        this.idlePublished = false;
         this.refresh = this.refresh.bind(this);
-        this.checkWaiting = this.checkWaiting.bind(this);
+        this.handleRunStart = this.handleRunStart.bind(this);
+        this.handleRunStop = this.handleRunStop.bind(this);
     }
 
     /**
-     * Start the interval for checking waiting threads.
+     * Observe run-status changes even when no further snapshots are recorded.
+     * @returns {void}
      */
     componentDidMount () {
-        this.waitTimer = setInterval(this.checkWaiting, WAIT_CHECK_INTERVAL);
+        this.props.vm.runtime.on('PROJECT_RUN_START', this.handleRunStart);
+        this.props.vm.runtime.on('PROJECT_RUN_STOP', this.handleRunStop);
     }
 
     /**
@@ -527,20 +539,24 @@ class DebugTimelineController extends React.Component {
      * @returns {void}
      */
     componentDidUpdate (previousProps) {
-        if (this.props.keyHeld || this.props.minimized) {
-            clearTimeout(this.refreshTimer);
-            this.refreshTimer = null;
-            return;
+        if (previousProps.vm !== this.props.vm) {
+            // If the VM instance has changed, remove old listeners and add new ones. 
+            // Reset run signal and idle tracking.
+            previousProps.vm.runtime.removeListener('PROJECT_RUN_START', this.handleRunStart);
+            previousProps.vm.runtime.removeListener('PROJECT_RUN_STOP', this.handleRunStop);
+            this.props.vm.runtime.on('PROJECT_RUN_START', this.handleRunStart);
+            this.props.vm.runtime.on('PROJECT_RUN_STOP', this.handleRunStop);
+            this.runSignal = this.props.running;
+            this.idleSince = null;
+            this.idlePublished = false;
         }
 
-        const historyChanged = this.hasUnpublishedHistory();
-        if (!historyChanged) {
-            return;
-        }
-
-        const runtime = this.props.vm.runtime;
-        const immediate = previousProps.keyHeld || previousProps.minimized ||
-            this.props.paused || !hasProjectThreads(runtime) ||
+        // Update activity state and determine if an immediate refresh is needed.
+        this.updateActivity();
+        const immediate = previousProps.minimized ||
+            (this.props.paused && (!previousProps.paused ||
+                (!previousProps.keyHeld && previousProps.timeFrame !== this.props.timeFrame))) ||
+            previousProps.vm !== this.props.vm ||
             previousProps.editingTarget !== this.props.editingTarget ||
             previousProps.context !== this.props.context ||
             this.props.numberOfFrames < previousProps.numberOfFrames;
@@ -548,11 +564,60 @@ class DebugTimelineController extends React.Component {
     }
 
     /**
-     * Clear timers when the component is unmounted.
+     * Clear timers and run-status listeners when the component is unmounted.
+     * @returns {void}
      */
     componentWillUnmount () {
+        this.cancelRefresh();
+        this.props.vm.runtime.removeListener('PROJECT_RUN_START', this.handleRunStart);
+        this.props.vm.runtime.removeListener('PROJECT_RUN_STOP', this.handleRunStop);
+    }
+
+    /**
+     * Record activity when the VM reports that a project run has started.
+     * @returns {void}
+     */
+    handleRunStart () {
+        this.runSignal = true;
+        this.updateActivity();
+        this.scheduleRefresh(false);
+    }
+
+    /**
+     * Begin an idle period after the VM reports that project scripts stopped.
+     * @returns {void}
+     */
+    handleRunStop () {
+        this.runSignal = false;
+        this.updateActivity();
+        this.scheduleRefresh(false);
+    }
+
+    /**
+     * Track continuous activity and idle periods for the project threads.
+     * @returns {boolean} Whether a project thread is active or starting.
+     */
+    updateActivity () {
+        const active = this.runSignal || hasProjectThreads(this.props.vm.runtime);
+        if (active) {
+            this.idleSince = null;
+            this.idlePublished = false;
+        } else if (this.idleSince === null) {
+            this.idleSince = Date.now();
+            this.idlePublished = false;
+        }
+        return active;
+    }
+
+    /**
+     * Cancel the pending publication without changing recorded history.
+     * @returns {void}
+     */
+    cancelRefresh () {
         clearTimeout(this.refreshTimer);
-        clearInterval(this.waitTimer);
+        this.refreshTimer = null;
+        this.refreshKind = null;
+        this.refreshDeadline = null;
     }
 
     /**
@@ -562,7 +627,8 @@ class DebugTimelineController extends React.Component {
     hasUnpublishedHistory () {
         const previous = this.published;
         const current = this.props;
-        return !previous || previous.activeThreads !== current.activeThreads ||
+        return !previous || previous.vm !== current.vm ||
+            previous.activeThreads !== current.activeThreads ||
             previous.timestamps !== current.timestamps ||
             previous.events !== current.events ||
             previous.timeFrame !== current.timeFrame ||
@@ -572,26 +638,52 @@ class DebugTimelineController extends React.Component {
     }
 
     /**
-     * Schedule one trailing refresh without postponing a continuous stream.
+     * Detect key input recorded since the last displayed history.
+     * @returns {boolean} Whether unpublished keyboard transitions exist.
+     */
+    hasUnpublishedKeyTransitions () {
+        const previous = this.published && this.published.events;
+        const current = this.props.events;
+        if (!previous || current.length < previous.length ||
+            (previous.length > 0 && current[previous.length - 1] !== previous[previous.length - 1])) {
+            return false;
+        }
+        return current.slice(previous.length).some(event => event.type === 'keyTransition');
+    }
+
+    /**
+     * Schedule a trailing publication without postponing a continuous stream.
      * @param {boolean} immediate Whether to refresh after the current VM turn.
-     * @param {boolean} waitOnly Whether the refresh depends on threads still waiting.
      * @returns {void}
      */
-    scheduleRefresh (immediate, waitOnly = false) {
-        if (immediate && this.refreshTimer !== null) {
-            if (this.refreshIsImmediate) {
-                this.waitRefresh = this.waitRefresh && waitOnly;
-                return;
-            }
-            clearTimeout(this.refreshTimer);
-            this.refreshTimer = null;
+    scheduleRefresh (immediate) {
+        // Determine if a refresh is necessary based on current activity and idle state.
+        if (this.props.keyHeld || this.props.minimized || !this.hasUnpublishedHistory()) {
+            this.cancelRefresh();
+            return;
         }
-        if (this.refreshTimer === null) {
-            const delay = immediate ? 0 : Math.max(0, REFRESH_INTERVAL - (Date.now() - this.lastRefresh));
-            this.refreshIsImmediate = immediate;
-            this.waitRefresh = waitOnly;
-            this.refreshTimer = setTimeout(this.refresh, delay);
+        // If an immediate refresh is already scheduled, do not schedule another one.
+        if (this.refreshKind === 'immediate') {
+            return;
         }
+
+        // Update activity state and determine if an immediate refresh is needed.
+        const active = this.updateActivity();
+        const pendingIdleKey = !active && this.idlePublished && this.hasUnpublishedKeyTransitions();
+        if (!immediate && !active && this.idlePublished && !pendingIdleKey) {
+            this.cancelRefresh();
+            return;
+        }
+        const kind = immediate ? 'immediate' : (active ? 'active' : 'idle');
+        const deadline = immediate ? Date.now() :
+            (active ? this.lastRefresh + ACTIVE_REFRESH_INTERVAL :
+                Math.max(this.idleSince, pendingIdleKey ? this.lastRefresh : this.idleSince) + IDLE_REFRESH_DELAY);
+        if (this.refreshKind === kind && this.refreshDeadline === deadline) return;
+
+        this.cancelRefresh();
+        this.refreshKind = kind;
+        this.refreshDeadline = deadline;
+        this.refreshTimer = setTimeout(this.refresh, Math.max(0, deadline - Date.now()));
     }
 
     /**
@@ -599,41 +691,25 @@ class DebugTimelineController extends React.Component {
      * @returns {void}
      */
     refresh () {
+        const kind = this.refreshKind;
         this.refreshTimer = null;
+        this.refreshKind = null;
+        this.refreshDeadline = null;
         if (this.props.keyHeld || this.props.minimized) {
             return;
         }
-        if (this.waitRefresh && !this.props.paused && hasProjectThreads(this.props.vm.runtime) &&
-            !areProjectThreadsWaiting(this.props.vm.runtime)) {
-            this.allWaiting = false;
-            this.waitRefresh = false;
+        const active = this.updateActivity();
+        if ((kind === 'idle' && active) || (kind === 'active' && !active)) {
             this.scheduleRefresh(false);
             return;
         }
-        this.waitRefresh = false;
         if (!this.hasUnpublishedHistory()) {
             return;
         }
+        if (kind === 'idle') this.idlePublished = true;
         this.published = this.props;
         this.lastRefresh = Date.now();
         this.setState({display: snapshotTimeline(this.props)});
-    }
-
-    /**
-     * Detect an all-project wait even when no new snapshot is produced.
-     * @returns {void}
-     */
-    checkWaiting () {
-        if (this.props.keyHeld || this.props.minimized) {
-            this.allWaiting = false;
-            return;
-        }
-        const runtime = this.props.vm.runtime;
-        const waiting = !this.props.paused && areProjectThreadsWaiting(runtime);
-        if (waiting && !this.allWaiting && this.hasUnpublishedHistory()) {
-            this.scheduleRefresh(true, true);
-        }
-        this.allWaiting = waiting;
     }
 
     /**
@@ -657,7 +733,6 @@ class DebugTimelineController extends React.Component {
                 theme={this.props.theme}
                 locale={this.props.locale}
                 editingTarget={this.props.editingTarget}
-                targetRevision={this.props.targetRevision}
                 useCatBlocks={this.props.useCatBlocks}
                 visibleKeys={this.props.visibleKeys}
                 vm={this.props.vm}
