@@ -275,7 +275,7 @@ const ActiveBarElement = ({
                          */
                         const selectSection = event => {
                             event.stopPropagation();
-                            onSelectBar(section.start, entry.end);
+                            onSelectBar(section.start, entry.end, section.blockId);
                         };
                         /* eslint-disable react/jsx-no-bind */
                         return (

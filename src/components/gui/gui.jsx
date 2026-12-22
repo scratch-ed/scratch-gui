@@ -587,6 +587,7 @@ const GUIComponent = props => {
                                                 <DebugTimeline
                                                     minimized={timelineMinimized}
                                                     onBroadcastClick={openInspectBroadcast}
+                                                    onRevealCode={showCode}
                                                     onToggleMinimized={toggleTimelineMinimized}
                                                 />
                                             </Box>
