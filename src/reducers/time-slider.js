@@ -11,6 +11,8 @@ const SET_VISIBLE_KEYS = 'scratch-gui/time-slider/SET_VISIBLE_KEYS';
 const SET_ACTIVE_THREADS = 'scratch-gui/time-slider/SET_ACTIVE_THREADS';
 const ADD_ACTIVE_THREAD = 'scratch-gui/time-slider/ADD_ACTIVE_THREAD';
 const END_ACTIVE_THREAD = 'scratch-gui/time-slider/END_ACTIVE_THREAD';
+const END_UNOBSERVED_THREADS = 'scratch-gui/time-slider/END_UNOBSERVED_THREADS';
+const START_RECORDED_THREAD = 'scratch-gui/time-slider/START_RECORDED_THREAD';
 const RESTART_ACTIVE_THREAD = 'scratch-gui/time-slider/RESTART_ACTIVE_THREAD';
 const STOP_ACTIVE_THREAD = 'scratch-gui/time-slider/STOP_ACTIVE_THREAD';
 const SET_PAUSED = 'scratch-gui/time-slider/SET_PAUSED';
@@ -86,6 +88,28 @@ const endThreadAtBoundary = (threads, boundary) => {
     previous.endSnapshotIndex = boundary.snapshotIndex;
     previous.hasEnded = true;
     return previous;
+};
+
+/**
+ * Start an independent run, closing any stale period for the same script.
+ * @param {Map} threads Timeline periods for the selected target.
+ * @param {object} start Recorded start metadata.
+ * @param {object} target Script and target labels.
+ * @param {object} options Timeline options for the script.
+ * @returns {void} Updates the affected timeline periods.
+ */
+const startRecordedThread = (threads, start, target, options) => {
+    endThreadAtBoundary(threads, start);
+    const active = threads.get(start.topBlock) || {periods: [], options};
+    active.periods.push({
+        ...target,
+        start: start.timestamp,
+        startSnapshotIndex: start.snapshotIndex,
+        end: null,
+        hasEnded: false,
+        waitPeriods: []
+    });
+    threads.set(start.topBlock, active);
 };
 
 /**
@@ -267,6 +291,25 @@ const reducer = function (state, action) {
         const restartedThreads = new Map(state.activeThreads);
         splitRestartedThread(restartedThreads, action.restart);
         return Object.assign({}, state, {activeThreads: restartedThreads});
+    }
+    case END_UNOBSERVED_THREADS: {
+        const observed = new Set(action.topBlocks);
+        const threads = new Map(state.activeThreads);
+        threads.forEach((value, scriptId) => {
+            if (!observed.has(scriptId)) {
+                endThreadAtBoundary(threads, {
+                    topBlock: scriptId,
+                    timestamp: action.timestamp,
+                    snapshotIndex: action.snapshotIndex
+                });
+            }
+        });
+        return Object.assign({}, state, {activeThreads: threads});
+    }
+    case START_RECORDED_THREAD: {
+        const startedThreads = new Map(state.activeThreads);
+        startRecordedThread(startedThreads, action.start, action.target, action.options);
+        return Object.assign({}, state, {activeThreads: startedThreads});
     }
     case STOP_ACTIVE_THREAD: {
         const stoppedThreads = new Map(state.activeThreads);
@@ -453,6 +496,26 @@ const endActiveThread = function (topBlock, timestamp, snapshotIndex) {
 };
 
 /**
+ * End periods absent from the latest runtime snapshot.
+ * @param {Array<string>} topBlocks Script IDs observed in the snapshot.
+ * @param {number} timestamp Snapshot timestamp.
+ * @param {number} snapshotIndex Snapshot position.
+ * @returns {object} Redux action.
+ */
+const endUnobservedThreads = (topBlocks, timestamp, snapshotIndex) => ({
+    type: END_UNOBSERVED_THREADS, topBlocks, timestamp, snapshotIndex
+});
+
+/**
+ * Request a new period for a recorded independent start.
+ * @param {object} start Recorded start metadata.
+ * @param {object} target Script and target labels.
+ * @param {object} options Timeline options for the script.
+ * @returns {object} Redux action.
+ */
+const startActiveThread = (start, target, options) => ({type: START_RECORDED_THREAD, start, target, options});
+
+/**
  * Request a split at a confirmed restart.
  * @param {object} restart Recorded restart metadata.
  * @returns {object} Redux action.
@@ -618,6 +681,9 @@ export {
     setActiveThreads,
     addActiveThread,
     endActiveThread,
+    endUnobservedThreads,
+    startActiveThread,
+    startRecordedThread,
     restartActiveThread,
     splitRestartedThread,
     stopActiveThread,

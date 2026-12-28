@@ -9,7 +9,8 @@ import {getCompressedGap} from './gap-utils.js';
  */
 export const getKeyRecordingEnd = (timestamps, events) => events.reduce((latest, event) => (
     event.type === 'keyTransition' ? Math.max(latest, event.timestamp) :
-        (event.type === 'threadRestart' || event.type === 'threadStop') ? Math.max(latest, event.begin) : latest
+        (event.type === 'threadStart' || event.type === 'threadRestart' || event.type === 'threadStop') ?
+            Math.max(latest, event.begin) : latest
 ), timestamps[timestamps.length - 1] || 0);
 
 /**
@@ -86,7 +87,8 @@ export const getKeyHolds = (events, activeTargetName, selectedKeys = ['any']) =>
     // Filter by the originating physical key, rather than the "any" hat label.
     const isVisibleEvent = event => {
         if (event.type === 'keyTransition' || event.type === 'keyHistoryBoundary' ||
-            event.type === 'threadRestart' || event.type === 'threadStop' || hidden.has(event)) return false;
+            event.type === 'threadStart' || event.type === 'threadRestart' ||
+            event.type === 'threadStop' || hidden.has(event)) return false;
         if (event.type !== 'key') return true;
         const input = inputs.get(event.keyInputId);
         const key = input ? getSelectableKey(input.hold.key) : getSelectableKey(event.data.key);
