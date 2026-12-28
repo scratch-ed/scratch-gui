@@ -111,7 +111,7 @@ describe('debug timeline category labels', () => {
             .find('RulerIndicator')
             .dive();
 
-        expect(indicator.prop('style').left).toBe('15px');
+        expect(indicator.prop('style').left).toBe('17px');
     });
 
     test('uses the same width for ruler and grid sections, including gaps', () => {

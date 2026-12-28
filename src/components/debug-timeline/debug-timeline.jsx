@@ -30,7 +30,7 @@ const getCategories = (activeThreads, hasEvents) => {
     const names = [];
 
     for (const value of activeThreads.values()) {
-        const codeName = value.periods[0].topBlockName;
+        const codeName = value.periods.length ? value.periods[0].topBlockName : value.topBlockName;
         const category = EVENT_INFO[codeName];
         names.push({
             ...category,
@@ -408,6 +408,12 @@ const DebugTimeline = ({
                                                     periods={periods}
                                                     timeTicks={timeTicks}
                                                     broadcastsSent={broadcastEventMap.get(threadId) || []}
+                                                    // Filter for boundary events relevant to this thread.
+                                                    boundaryEvents={events.filter(event =>
+                                                        (event.type === 'threadRestart' ||
+                                                            event.type === 'threadStop') &&
+                                                        event.data.targetId === editingTarget &&
+                                                        event.data.topBlock === threadId)}
                                                     lastTimestamp={recordingEnd}
                                                     tickSize={tickSize}
                                                     isGap={isGap}
@@ -493,6 +499,20 @@ const snapshotTimeline = props => {
     const target = props.vm.runtime.getTargetById(props.editingTarget);
     const snapshots = props.context && props.context.log ? props.context.log.snapshots : [];
     addBlockSections(activeThreads, snapshots, props.editingTarget, target);
+    // Ensure that any threads referenced by events are represented in the active threads map, even if they have no periods yet.
+    props.events.forEach(event => {
+        if ((event.type !== 'threadRestart' && event.type !== 'threadStop') ||
+            event.data.targetId !== props.editingTarget || activeThreads.has(event.data.topBlock)) return;
+        // If the thread is not already active, create a placeholder for it.
+        const block = props.targetRevision && props.targetRevision.blocks &&
+            props.targetRevision.blocks[event.data.topBlock];
+        if (!block || !EVENT_INFO[block.opcode]) return;
+        const options = {};
+        // Initialize options for the placeholder thread based on the event type.
+        if (block.opcode === 'event_whenkeypressed') options.key = block.fields.KEY_OPTION;
+        if (block.opcode === 'event_whenbroadcastreceived') options.broadcastName = block.fields.BROADCAST_OPTION;
+        activeThreads.set(event.data.topBlock, {periods: [], topBlockName: block.opcode, options});
+    });
     return {
         activeThreads: activeThreads,
         timestamps: props.timestamps,
@@ -565,10 +585,11 @@ class DebugTimelineController extends React.Component {
 
         // Update activity state and determine if an immediate refresh is needed.
         this.updateActivity();
-        // stoppedByFlag indicates if any new 'threadStop' events have occurred since the last update.
+        // Show boundaries even if no subsequent snapshot is recorded.
         const stoppedByFlag = this.props.events && previousProps.events &&
             this.props.events !== previousProps.events &&
-            this.props.events.slice(previousProps.events.length).some(event => event.type === 'threadStop');
+            this.props.events.slice(previousProps.events.length).some(event =>
+                event.type === 'threadStop' || event.type === 'threadRestart');
         const immediate = previousProps.minimized ||
             (this.props.paused && (!previousProps.paused ||
                 (!previousProps.keyHeld && previousProps.timeFrame !== this.props.timeFrame))) ||

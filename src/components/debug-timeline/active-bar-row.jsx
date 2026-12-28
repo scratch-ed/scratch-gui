@@ -455,6 +455,7 @@ const ActiveBarRow = ({
     periods,
     timeTicks,
     broadcastsSent,
+    boundaryEvents = [],
     lastTimestamp,
     tickSize,
     isGap,
@@ -474,7 +475,16 @@ const ActiveBarRow = ({
             }
         });
     }
-    return periods.map((threadData, index) => (
+    // Identify boundary events that do not have a corresponding period in the thread's activity.
+    const pendingBoundaries = boundaryEvents.filter(event => !periods.some(period => (
+        event.type === 'threadRestart' ?
+            period.restartCause === event.data.cause && period.restartTimestamp === event.data.timestamp &&
+                period.startSnapshotIndex === event.data.snapshotIndex :
+            period.stopCause === event.data.cause && period.end === event.data.timestamp &&
+                period.endSnapshotIndex === event.data.snapshotIndex
+    )));
+    // Render the active bar row with its periods and any pending boundary markers.
+    return (<React.Fragment>{periods.map((threadData, index) => (
         <div key={index}>
             <ActiveBarElement
                 key={`${threadId}-${index}-track`}
@@ -513,7 +523,15 @@ const ActiveBarRow = ({
                 />
             }
         </div>
-    ));
+    ))}{pendingBoundaries.map((event, index) => (
+        <ThreadBoundaryMarker
+            key={`pending-${index}`}
+            cause={event.type === 'threadStop' ? 'greenFlagStop' : event.data.cause}
+            tickSize={tickSize}
+            timeTicks={timeTicks}
+            timestamp={event.data.timestamp}
+        />
+    ))}</React.Fragment>);
 };
 
 ActiveBarRow.propTypes = {
@@ -521,6 +539,7 @@ ActiveBarRow.propTypes = {
     periods: PropTypes.arrayOf(PropTypes.object).isRequired,
     timeTicks: PropTypes.arrayOf(PropTypes.number).isRequired,
     broadcastsSent: PropTypes.arrayOf(PropTypes.object).isRequired,
+    boundaryEvents: PropTypes.arrayOf(PropTypes.object),
     lastTimestamp: PropTypes.number.isRequired,
     tickSize: PropTypes.number.isRequired,
     isGap: PropTypes.func.isRequired,

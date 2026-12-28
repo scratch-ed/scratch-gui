@@ -73,8 +73,8 @@ RulerBar.propTypes = {
 };
 
 const RulerIndicator = ({currentTick, timeTicks, tickSize}) => {
-    // Center the indicator's 10px-wide base on the selected time.
-    const leftOffset = getCompressedPlotPosition(currentTick, timeTicks, tickSize) - 5;
+    // The triangle has a 3px border on each side.
+    const leftOffset = getCompressedPlotPosition(currentTick, timeTicks, tickSize) - 3;
     return (
         <div
             className={styles.rulerThumb}

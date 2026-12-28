@@ -12,7 +12,6 @@ const SET_ACTIVE_THREADS = 'scratch-gui/time-slider/SET_ACTIVE_THREADS';
 const ADD_ACTIVE_THREAD = 'scratch-gui/time-slider/ADD_ACTIVE_THREAD';
 const END_ACTIVE_THREAD = 'scratch-gui/time-slider/END_ACTIVE_THREAD';
 const END_UNOBSERVED_THREADS = 'scratch-gui/time-slider/END_UNOBSERVED_THREADS';
-const START_RECORDED_THREAD = 'scratch-gui/time-slider/START_RECORDED_THREAD';
 const RESTART_ACTIVE_THREAD = 'scratch-gui/time-slider/RESTART_ACTIVE_THREAD';
 const STOP_ACTIVE_THREAD = 'scratch-gui/time-slider/STOP_ACTIVE_THREAD';
 const SET_PAUSED = 'scratch-gui/time-slider/SET_PAUSED';
@@ -91,28 +90,6 @@ const endThreadAtBoundary = (threads, boundary) => {
 };
 
 /**
- * Start an independent run, closing any stale period for the same script.
- * @param {Map} threads Timeline periods for the selected target.
- * @param {object} start Recorded start metadata.
- * @param {object} target Script and target labels.
- * @param {object} options Timeline options for the script.
- * @returns {void} Updates the affected timeline periods.
- */
-const startRecordedThread = (threads, start, target, options) => {
-    endThreadAtBoundary(threads, start);
-    const active = threads.get(start.topBlock) || {periods: [], options};
-    active.periods.push({
-        ...target,
-        start: start.timestamp,
-        startSnapshotIndex: start.snapshotIndex,
-        end: null,
-        hasEnded: false,
-        waitPeriods: []
-    });
-    threads.set(start.topBlock, active);
-};
-
-/**
  * Split a recorded script period at an explicitly observed restart.
  * @param {Map} threads Timeline periods for the selected target.
  * @param {object} restart Recorded restart metadata.
@@ -131,7 +108,8 @@ const splitRestartedThread = (threads, restart) => {
         endSnapshotIndex: null,
         hasEnded: false,
         waitPeriods: [],
-        restartCause: restart.cause
+        restartCause: restart.cause,
+        restartTimestamp: restart.eventTimestamp
     });
 };
 
@@ -305,11 +283,6 @@ const reducer = function (state, action) {
             }
         });
         return Object.assign({}, state, {activeThreads: threads});
-    }
-    case START_RECORDED_THREAD: {
-        const startedThreads = new Map(state.activeThreads);
-        startRecordedThread(startedThreads, action.start, action.target, action.options);
-        return Object.assign({}, state, {activeThreads: startedThreads});
     }
     case STOP_ACTIVE_THREAD: {
         const stoppedThreads = new Map(state.activeThreads);
@@ -507,15 +480,6 @@ const endUnobservedThreads = (topBlocks, timestamp, snapshotIndex) => ({
 });
 
 /**
- * Request a new period for a recorded independent start.
- * @param {object} start Recorded start metadata.
- * @param {object} target Script and target labels.
- * @param {object} options Timeline options for the script.
- * @returns {object} Redux action.
- */
-const startActiveThread = (start, target, options) => ({type: START_RECORDED_THREAD, start, target, options});
-
-/**
  * Request a split at a confirmed restart.
  * @param {object} restart Recorded restart metadata.
  * @returns {object} Redux action.
@@ -682,8 +646,7 @@ export {
     addActiveThread,
     endActiveThread,
     endUnobservedThreads,
-    startActiveThread,
-    startRecordedThread,
+    endThreadAtBoundary,
     restartActiveThread,
     splitRestartedThread,
     stopActiveThread,
