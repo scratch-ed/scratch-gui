@@ -4,9 +4,10 @@ export const toTimelineEvent = event => {
     delete timelineEvent.previousSnapshot;
     const previousSnapshot = event.previousSnapshot;
     const hasReactingSprites = Array.isArray(event.sprites) && event.sprites.length > 0;
-    const begin = hasReactingSprites && previousSnapshot ?
-        previousSnapshot.timestamp : // Use the previous snapshot timestamp for events with reacting sprites
-        event.timestamp; // Use the original event timestamp for unanswered input events
+    const begin = (event.type === 'threadRestart' || event.type === 'threadStop') ?
+        event.data.timestamp : hasReactingSprites && previousSnapshot ?
+            previousSnapshot.timestamp : // Use the previous snapshot timestamp for events with reacting sprites
+            event.timestamp; // Use the original event timestamp for unanswered input events
 
     return {
         ...timelineEvent,

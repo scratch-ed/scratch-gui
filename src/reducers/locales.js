@@ -32,7 +32,10 @@ const dutchDebuggerMessages = {
     'gui.timeline.zoomReset': 'Zoom herstellen',
     'gui.timeline.locate': 'Ga naar de huidige tijdlijnmarkering',
     'gui.debugTimeline.minimize': 'Debugtijdlijn minimaliseren',
-    'gui.debugTimeline.maximize': 'Debugtijdlijn uitvouwen'
+    'gui.debugTimeline.maximize': 'Debugtijdlijn uitvouwen',
+    'gui.debugTimeline.scriptRestarted': 'Script onderbroken en opnieuw gestart',
+    'gui.debugTimeline.scriptRestartedGreenFlag': 'Script onderbroken en opnieuw gestart door de groene vlag',
+    'gui.debugTimeline.scriptStoppedGreenFlag': 'Script gestopt door de groene vlag'
 };
 
 /**

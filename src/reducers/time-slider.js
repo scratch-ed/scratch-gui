@@ -11,6 +11,8 @@ const SET_VISIBLE_KEYS = 'scratch-gui/time-slider/SET_VISIBLE_KEYS';
 const SET_ACTIVE_THREADS = 'scratch-gui/time-slider/SET_ACTIVE_THREADS';
 const ADD_ACTIVE_THREAD = 'scratch-gui/time-slider/ADD_ACTIVE_THREAD';
 const END_ACTIVE_THREAD = 'scratch-gui/time-slider/END_ACTIVE_THREAD';
+const RESTART_ACTIVE_THREAD = 'scratch-gui/time-slider/RESTART_ACTIVE_THREAD';
+const STOP_ACTIVE_THREAD = 'scratch-gui/time-slider/STOP_ACTIVE_THREAD';
 const SET_PAUSED = 'scratch-gui/time-slider/SET_PAUSED';
 const SET_CHANGED = 'scratch-gui/time-slider/SET_CHANGED';
 const SET_REMOVE_FUTURE = 'scratch-gui/time-slider/SET_REMOVE_FUTURE';
@@ -65,6 +67,67 @@ const initialState = {
     heatmapIntensity: 10
 };
 
+/**
+ * End a script period at a recorded boundary.
+ * @param {Map} threads Timeline periods for the selected target.
+ * @param {object} boundary Recorded thread boundary.
+ * @returns {object|null} The ended period, if one was active.
+ */
+const endThreadAtBoundary = (threads, boundary) => {
+    const active = threads.get(boundary.topBlock);
+    // If there is no active period for this thread or the previous period has ended, there is nothing to do.
+    if (!active || !active.periods.length) return null;
+    const previous = active.periods[active.periods.length - 1];
+    if (previous.hasEnded) return null;
+    const wait = previous.waitPeriods[previous.waitPeriods.length - 1];
+    // If there is a wait period that has not ended, mark its end time.
+    if (wait && wait.end === null) wait.end = boundary.timestamp;
+    previous.end = boundary.timestamp;
+    previous.endSnapshotIndex = boundary.snapshotIndex;
+    previous.hasEnded = true;
+    return previous;
+};
+
+/**
+ * Split a recorded script period at an explicitly observed restart.
+ * @param {Map} threads Timeline periods for the selected target.
+ * @param {object} restart Recorded restart metadata.
+ * @returns {void} Updates the affected timeline period.
+ */
+const splitRestartedThread = (threads, restart) => {
+    const previous = endThreadAtBoundary(threads, restart);
+    if (!previous) return;
+    const active = threads.get(restart.topBlock);
+    // Start a new active period for the restarted thread.
+    active.periods.push({
+        ...previous,
+        start: restart.timestamp,
+        startSnapshotIndex: restart.snapshotIndex,
+        end: null,
+        endSnapshotIndex: null,
+        hasEnded: false,
+        waitPeriods: [],
+        restartCause: restart.cause
+    });
+};
+
+/**
+ * Mark a script stopped by the green flag without starting a new period.
+ * @param {Map} threads Timeline periods for the selected target.
+ * @param {object} stop Recorded stop metadata.
+ * @returns {void} Updates the affected timeline period.
+ */
+const markStoppedThread = (threads, stop) => {
+    const previous = endThreadAtBoundary(threads, stop);
+    if (previous) previous.stopCause = stop.cause;
+};
+
+/**
+ * Reducer for managing the time slider state.
+ * @param {object} state Current state of the time slider.
+ * @param {object} action Action to be applied to the state.
+ * @returns {object} Updated state after applying the action.
+ */
 const reducer = function (state, action) {
     if (typeof state === 'undefined') state = initialState;
     switch (action.type) {
@@ -114,7 +177,7 @@ const reducer = function (state, action) {
             activeThreads: action.threads
         });
     case ADD_ACTIVE_THREAD:
-        const {topBlock, target, options, timestamp, waiting, requestedWaitDuration} = action;
+        const {topBlock, target, options, timestamp, waiting, requestedWaitDuration, snapshotIndex} = action;
         const currentThreadMap = new Map(state.activeThreads);
 
         if (currentThreadMap.has(topBlock)) {
@@ -126,6 +189,7 @@ const reducer = function (state, action) {
                 activeList.push({
                     ...target,
                     start: timestamp,
+                    startSnapshotIndex: snapshotIndex,
                     end: null,
                     hasEnded: false,
                     waitPeriods: waiting ? [{
@@ -157,6 +221,7 @@ const reducer = function (state, action) {
             const activeArray = [{
                 ...target,
                 start: timestamp,
+                startSnapshotIndex: snapshotIndex,
                 end: null,
                 hasEnded: false,
                 waitPeriods: waiting ? [{
@@ -176,7 +241,7 @@ const reducer = function (state, action) {
             activeThreads: currentThreadMap
         });
     case END_ACTIVE_THREAD:
-        const {topBlock: endTopBlock, timestamp: endTimestamp} = action;
+        const {topBlock: endTopBlock, timestamp: endTimestamp, snapshotIndex: endSnapshotIndex} = action;
         const endThreadMap = new Map(state.activeThreads);
 
         if (endThreadMap.has(endTopBlock)) {
@@ -190,6 +255,7 @@ const reducer = function (state, action) {
                     lastWaitPeriod.end = endTimestamp;
                 }
                 lastItem.end = endTimestamp;
+                lastItem.endSnapshotIndex = endSnapshotIndex;
                 lastItem.hasEnded = true;
             }
         }
@@ -197,6 +263,16 @@ const reducer = function (state, action) {
         return Object.assign({}, state, {
             activeThreads: endThreadMap
         });
+    case RESTART_ACTIVE_THREAD: {
+        const restartedThreads = new Map(state.activeThreads);
+        splitRestartedThread(restartedThreads, action.restart);
+        return Object.assign({}, state, {activeThreads: restartedThreads});
+    }
+    case STOP_ACTIVE_THREAD: {
+        const stoppedThreads = new Map(state.activeThreads);
+        markStoppedThread(stoppedThreads, action.stop);
+        return Object.assign({}, state, {activeThreads: stoppedThreads});
+    }
     case SET_PAUSED:
         return Object.assign({}, state, {
             paused: action.paused
@@ -354,7 +430,7 @@ const setActiveThreads = function (threads) {
     };
 };
 
-const addActiveThread = function (topBlock, target, options, timestamp, waiting, requestedWaitDuration) {
+const addActiveThread = function (topBlock, target, options, timestamp, waiting, requestedWaitDuration, snapshotIndex) {
     return {
         type: ADD_ACTIVE_THREAD,
         topBlock: topBlock,
@@ -362,17 +438,33 @@ const addActiveThread = function (topBlock, target, options, timestamp, waiting,
         options: options,
         timestamp: timestamp,
         waiting: waiting,
-        requestedWaitDuration: requestedWaitDuration
+        requestedWaitDuration: requestedWaitDuration,
+        snapshotIndex: snapshotIndex
     };
 };
 
-const endActiveThread = function (topBlock, timestamp) {
+const endActiveThread = function (topBlock, timestamp, snapshotIndex) {
     return {
         type: END_ACTIVE_THREAD,
         topBlock: topBlock,
-        timestamp: timestamp
+        timestamp: timestamp,
+        snapshotIndex: snapshotIndex
     };
 };
+
+/**
+ * Request a split at a confirmed restart.
+ * @param {object} restart Recorded restart metadata.
+ * @returns {object} Redux action.
+ */
+const restartActiveThread = restart => ({type: RESTART_ACTIVE_THREAD, restart});
+
+/**
+ * Request a stop marker at a confirmed green-flag interruption.
+ * @param {object} stop Recorded stop metadata.
+ * @returns {object} Redux action.
+ */
+const stopActiveThread = stop => ({type: STOP_ACTIVE_THREAD, stop});
 
 const setPaused = function (paused) {
     return {
@@ -526,6 +618,10 @@ export {
     setActiveThreads,
     addActiveThread,
     endActiveThread,
+    restartActiveThread,
+    splitRestartedThread,
+    stopActiveThread,
+    markStoppedThread,
     setPaused,
     setChanged,
     setRemoveFuture,

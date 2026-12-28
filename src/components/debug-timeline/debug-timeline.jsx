@@ -258,18 +258,24 @@ const DebugTimeline = ({
      * @param {number} start The start timestamp.
      * @param {number} end The end timestamp.
      * @param {string} [blockId] The observed section's block ID, if applicable.
+     * @param {number} [snapshotIndex] The first snapshot of the selected period.
+     * @param {number} [endSnapshotIndex] The first snapshot after the selected period.
      * @returns {void} Updates the frame range and centers the selected block.
      */
-    const setFrameRange = (start, end, blockId) => {
+    const setFrameRange = (start, end, blockId, snapshotIndex, endSnapshotIndex) => {
         if (!paused) {
             vm.runtime.pause();
         }
-        const index1 = timestampToIndex[start];
+        // Determine the start index based on the snapshot index if available, otherwise use the timestamp mapping.
+        const index1 = typeof snapshotIndex === 'number' ?
+            Math.min(snapshotIndex, timestamps.length - 1) : timestampToIndex[start];
         // If the end timestamp is less than or equal to the start timestamp, we only need to set the frame to the start index.
         if (end <= start) {
             setFrame(index1);
         } else {
-            const index2 = timestampToIndex[end] ? timestampToIndex[end] : timestamps.length - 1;
+            const index2 = typeof endSnapshotIndex === 'number' ?
+                Math.min(endSnapshotIndex, timestamps.length - 1) :
+                (timestampToIndex[end] ? timestampToIndex[end] : timestamps.length - 1);
             if (timeFrame < index1 || timeFrame >= index2) {
                 setFrame(index1);
             } else {
@@ -402,7 +408,7 @@ const DebugTimeline = ({
                                                     periods={periods}
                                                     timeTicks={timeTicks}
                                                     broadcastsSent={broadcastEventMap.get(threadId) || []}
-                                                    lastTimestamp={timestamps ? timestamps[timestamps.length - 1] : 0}
+                                                    lastTimestamp={recordingEnd}
                                                     tickSize={tickSize}
                                                     isGap={isGap}
                                                     theme={theme}
@@ -559,13 +565,17 @@ class DebugTimelineController extends React.Component {
 
         // Update activity state and determine if an immediate refresh is needed.
         this.updateActivity();
+        // stoppedByFlag indicates if any new 'threadStop' events have occurred since the last update.
+        const stoppedByFlag = this.props.events && previousProps.events &&
+            this.props.events !== previousProps.events &&
+            this.props.events.slice(previousProps.events.length).some(event => event.type === 'threadStop');
         const immediate = previousProps.minimized ||
             (this.props.paused && (!previousProps.paused ||
                 (!previousProps.keyHeld && previousProps.timeFrame !== this.props.timeFrame))) ||
             previousProps.vm !== this.props.vm ||
             previousProps.editingTarget !== this.props.editingTarget ||
             previousProps.context !== this.props.context ||
-            this.props.numberOfFrames < previousProps.numberOfFrames;
+            this.props.numberOfFrames < previousProps.numberOfFrames || stoppedByFlag;
         this.scheduleRefresh(immediate);
     }
 

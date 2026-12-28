@@ -22,13 +22,17 @@ import {
     setActiveThreads,
     addActiveThread,
     endActiveThread,
+    restartActiveThread,
+    splitRestartedThread,
+    stopActiveThread,
+    markStoppedThread,
     resetExportTrigger,
     setSpritePositions,
     addSpritePosition,
     clearSpritePositions
 } from '../reducers/time-slider.js';
 import {toTimelineEvent} from './timeline-event.js';
-import {WAITING_BLOCK_OPCODES, WAITING_THREAD_STATUSES} from './timeline-wait.js';
+import {WAITING_BLOCK_OPCODES, WAITING_THREAD_STATUSES, isActiveSerializedThread} from './timeline-wait.js';
 import {createContextWithVm, Context, snapshotFromVm, snapshotFromSb3, runWithContext} from 'itch';
 import omit from 'lodash.omit';
 import bindAll from 'lodash.bindall';
@@ -280,6 +284,7 @@ const DebuggerAndTesterHOC = function (WrappedComponent) {
                 this.props.context.setLogSnapshotRange(0, this.props.timeFrame + 1);
                 this.trimKeyTransitions();
                 this.props.setNumberOfFrames(this.props.context.log.snapshots.length);
+                this.initActiveThreads();
             }
         }
 
@@ -353,7 +358,7 @@ const DebuggerAndTesterHOC = function (WrappedComponent) {
             };
         };
 
-        processActiveThreads (snapshot, previousTopBlocks = []) {
+        processActiveThreads (snapshot, previousTopBlocks = [], snapshotIndex) {
             if (!snapshot || !snapshot.runtimeSnapshot || !this.props.editingTarget) {
                 return [];
             }
@@ -365,7 +370,7 @@ const DebuggerAndTesterHOC = function (WrappedComponent) {
                 try {
                     const jsonThread = JSON.parse(thread);
 
-                    if (jsonThread.targetId === this.props.editingTarget) {
+                    if (jsonThread.targetId === this.props.editingTarget && isActiveSerializedThread(jsonThread)) {
                         const target = this.getDataTarget(
                             jsonThread.targetId, jsonThread.topBlock, this.props.sprites, this.props.stage
                         );
@@ -393,7 +398,8 @@ const DebuggerAndTesterHOC = function (WrappedComponent) {
                             options,
                             snapshot.timestamp,
                             waiting,
-                            requestedWaitDuration
+                            requestedWaitDuration,
+                            snapshotIndex
                         );
 
                         processed.push(jsonThread.topBlock);
@@ -405,7 +411,7 @@ const DebuggerAndTesterHOC = function (WrappedComponent) {
 
             const topBlocksDone = previousTopBlocks.filter(thread => !processed.includes(thread));
             for (const topBlock of topBlocksDone) {
-                this.props.endActiveThread(topBlock, snapshot.timestamp);
+                this.props.endActiveThread(topBlock, snapshot.timestamp, snapshotIndex);
             }
         }
 
@@ -416,9 +422,29 @@ const DebuggerAndTesterHOC = function (WrappedComponent) {
 
             const snapshots = this.props.context.log.snapshots;
             const threadMap = new Map();
+            const boundaries = new Map();
+            this.props.context.log.events.forEach(event => {
+                // Filter out events that are not relevant to the current editing target or are not thread-related.
+                if ((event.type !== 'threadRestart' && event.type !== 'threadStop') ||
+                    event.data.targetId !== this.props.editingTarget) return;
+                const index = event.data.snapshotIndex;
+                // Group events by their snapshot index for later processing.
+                if (!boundaries.has(index)) boundaries.set(index, []);
+                boundaries.get(index).push(event);
+            });
 
+            // Apply the grouped boundaries to the thread map as we iterate through the snapshots.
+            const applyBoundaries = index => (boundaries.get(index) || []).forEach(event => {
+                if (event.type === 'threadStop') {
+                    markStoppedThread(threadMap, event.data);
+                } else {
+                    splitRestartedThread(threadMap, event.data);
+                }
+            });
             let previousTopBlocks = [];
-            for (const snapshot of snapshots) {
+            for (let snapshotIndex = 0; snapshotIndex < snapshots.length; snapshotIndex++) {
+                applyBoundaries(snapshotIndex);
+                const snapshot = snapshots[snapshotIndex];
                 if (snapshot.runtimeSnapshot === null) {
                     continue;
                 }
@@ -429,7 +455,7 @@ const DebuggerAndTesterHOC = function (WrappedComponent) {
                 for (const thread of threads) {
                     const jsonThread = JSON.parse(thread);
 
-                    if (jsonThread.targetId === this.props.editingTarget) {
+                    if (jsonThread.targetId === this.props.editingTarget && isActiveSerializedThread(jsonThread)) {
                         if (threadMap.has(jsonThread.topBlock)) {
                             // If the thread already exists, we need to update it.
                             const activeObject = threadMap.get(jsonThread.topBlock);
@@ -448,6 +474,7 @@ const DebuggerAndTesterHOC = function (WrappedComponent) {
                                 activeList.push({
                                     ...target,
                                     start: snapshot.timestamp,
+                                    startSnapshotIndex: snapshotIndex,
                                     end: null,
                                     hasEnded: false,
                                     waitPeriods: waiting ? [{
@@ -488,6 +515,7 @@ const DebuggerAndTesterHOC = function (WrappedComponent) {
                             const activeArray = [{
                                 ...target,
                                 start: snapshot.timestamp,
+                                startSnapshotIndex: snapshotIndex,
                                 end: null,
                                 hasEnded: false,
                                 waitPeriods: isWaitingThread(
@@ -522,17 +550,20 @@ const DebuggerAndTesterHOC = function (WrappedComponent) {
                     const list = threadMap.get(topBlock).periods;
                     const lastItem = list[list.length - 1];
 
+                    if (lastItem.hasEnded) continue; // Skip threads that have already ended.
                     const lastWaitPeriod = lastItem.waitPeriods[lastItem.waitPeriods.length - 1];
                     if (lastWaitPeriod && lastWaitPeriod.end === null) {
                         lastWaitPeriod.end = snapshot.timestamp;
                     }
                     lastItem.end = snapshot.timestamp;
+                    lastItem.endSnapshotIndex = snapshotIndex;
                     lastItem.hasEnded = true;
                 }
 
                 previousTopBlocks = processed;
             }
 
+            applyBoundaries(snapshots.length);
             this.props.setActiveThreads(threadMap);
         }
 
@@ -588,7 +619,9 @@ const DebuggerAndTesterHOC = function (WrappedComponent) {
                         const lastSnapshot = this.props.context.log.snapshots[this.props.context.log.snapshots.length - 1];
                         const currentActiveThreads = Array.from(this.props.activeThreads.keys());
 
-                        this.processActiveThreads(lastSnapshot, currentActiveThreads);
+                        this.processActiveThreads(
+                            lastSnapshot, currentActiveThreads, this.props.context.log.snapshots.length - 1
+                        );
 
                         if (this.props.heatmapVisible) {
                             this.logSpritePositions(lastSnapshot);
@@ -606,6 +639,19 @@ const DebuggerAndTesterHOC = function (WrappedComponent) {
                 apply: (target, thisArg, argArray) => {
                     const added = target.apply(thisArg, argArray);
                     if (added && this.props.context) {
+                        if ((argArray[0].type === 'threadRestart' || argArray[0].type === 'threadStop') &&
+                            argArray[0].data.targetId === this.props.editingTarget) {
+                            if (argArray[0].data.snapshotIndex < this.props.context.log.snapshots.length) {
+                                // Reinitialize the active threads to reflect the current state up to this snapshot index.
+                                this.initActiveThreads();
+                            } else if (argArray[0].type === 'threadStop') {
+                                // If the event is a thread stop, mark the corresponding thread as stopped without starting a new period.
+                                this.props.stopActiveThread(argArray[0].data);
+                            } else {
+                                // If the event is a thread restart, split the corresponding thread at the restart point.
+                                this.props.restartActiveThread(argArray[0].data);
+                            }
+                        }
                         this.props.addEvent(toTimelineEvent(argArray[0]));
                     }
                     return added;
@@ -694,6 +740,8 @@ const DebuggerAndTesterHOC = function (WrappedComponent) {
                 'setActiveThreads',
                 'addActiveThread',
                 'endActiveThread',
+                'restartActiveThread',
+                'stopActiveThread',
                 'sprites',
                 'stage',
                 'setExportData',
@@ -743,6 +791,8 @@ const DebuggerAndTesterHOC = function (WrappedComponent) {
         setActiveThreads: PropTypes.func.isRequired,
         addActiveThread: PropTypes.func.isRequired,
         endActiveThread: PropTypes.func.isRequired,
+        restartActiveThread: PropTypes.func.isRequired,
+        stopActiveThread: PropTypes.func.isRequired,
         setPaused: PropTypes.func.isRequired,
         setChanged: PropTypes.func.isRequired,
         setRemoveFuture: PropTypes.func.isRequired,
@@ -787,11 +837,14 @@ const DebuggerAndTesterHOC = function (WrappedComponent) {
         addEvent: event => dispatch(addEvent(event)),
         setEvents: events => dispatch(setEvents(events)),
         setActiveThreads: threads => dispatch(setActiveThreads(threads)),
-        addActiveThread: (topBlock, target, options, timestamp, waiting, requestedWaitDuration) =>
+        addActiveThread: (topBlock, target, options, timestamp, waiting, requestedWaitDuration, snapshotIndex) =>
             dispatch(addActiveThread(
-                topBlock, target, options, timestamp, waiting, requestedWaitDuration
+                topBlock, target, options, timestamp, waiting, requestedWaitDuration, snapshotIndex
             )),
-        endActiveThread: (topBlock, timestamp) => dispatch(endActiveThread(topBlock, timestamp)),
+        endActiveThread: (topBlock, timestamp, snapshotIndex) =>
+            dispatch(endActiveThread(topBlock, timestamp, snapshotIndex)),
+        restartActiveThread: restart => dispatch(restartActiveThread(restart)),
+        stopActiveThread: stop => dispatch(stopActiveThread(stop)),
         setPaused: paused => dispatch(setPaused(paused)),
         setChanged: changed => dispatch(setChanged(changed)),
         setRemoveFuture: removeFuture => dispatch(setRemoveFuture(removeFuture)),

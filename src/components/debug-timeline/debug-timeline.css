@@ -392,6 +392,23 @@ $event-marker-size: 19px;
     z-index: 10;
 }
 
+.restart-marker {
+    position: absolute;
+    z-index: 15;
+    top: 0;
+    width: 3px;
+    height: 100%;
+    transform: translateX(-50%);
+}
+
+.restart-marker-red {
+    background: #d32f2f;
+}
+
+.restart-marker-green {
+    background: #16803c;
+}
+
 .track-bar {
     position: relative;
 

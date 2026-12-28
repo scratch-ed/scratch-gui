@@ -1,4 +1,5 @@
 import log from '../../lib/log';
+import {isActiveSerializedThread} from '../../lib/timeline-wait.js';
 
 /**
  * Read the last completed iteration and an available literal loop total.
@@ -45,7 +46,7 @@ const addBlockSections = (activeThreads, snapshots, targetId, target) => {
 
     const periodIndexes = new Map();
     // Keep track of the current period index for each top block to efficiently find the relevant period for each snapshot.
-    snapshots.forEach(snapshot => {
+    snapshots.forEach((snapshot, snapshotIndex) => {
         const threads = snapshot.runtimeSnapshot && snapshot.runtimeSnapshot.threads;
         if (!threads) return;
 
@@ -59,12 +60,17 @@ const addBlockSections = (activeThreads, snapshots, targetId, target) => {
                 return;
             }
             // Skip threads that do not belong to the selected target or are not tracked in active threads.
-            if (thread.targetId !== targetId || !activeThreads.has(thread.topBlock)) return;
+            if (thread.targetId !== targetId || !activeThreads.has(thread.topBlock) ||
+                !isActiveSerializedThread(thread)) return;
 
             // Get the periods for the current top block and determine the relevant period for the current snapshot.
             const periods = activeThreads.get(thread.topBlock).periods;
             let index = periodIndexes.get(thread.topBlock) || 0;
-            while (index + 1 < periods.length && periods[index + 1].start <= snapshot.timestamp) {
+            // Advance the period index until the start of the next period is after the current snapshot.
+            while (index + 1 < periods.length &&
+                (typeof periods[index + 1].startSnapshotIndex === 'number' ? // Use snapshot index if available
+                    periods[index + 1].startSnapshotIndex <= snapshotIndex : // Fallback to timestamp comparison
+                    periods[index + 1].start <= snapshot.timestamp)) {
                 index++;
             }
             periodIndexes.set(thread.topBlock, index);
@@ -87,6 +93,7 @@ const addBlockSections = (activeThreads, snapshots, targetId, target) => {
             if (previous) previous.end = snapshot.timestamp;
             sections.push({
                 start: snapshot.timestamp,
+                snapshotIndex,
                 end: null,
                 blockId,
                 opcode,

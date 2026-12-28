@@ -167,7 +167,9 @@ const Timeline = ({
             return {...t, marker: {start: t.marker.start, end: Math.min(t.marker.end, timeElapsed)}};
         });
     const testGroups = separateTests(filteredTests);
-    const filteredEvents = events.filter(e => e.begin <= timeElapsed).map(e => ({
+    // Filter out events that are not relevant for the current time elapsed and adjust their end times accordingly
+    const filteredEvents = events.filter(e =>
+        e.type !== 'threadRestart' && e.type !== 'threadStop' && e.begin <= timeElapsed).map(e => ({
         ...e, end: Math.min(e.end, timeElapsed)
     }));
 

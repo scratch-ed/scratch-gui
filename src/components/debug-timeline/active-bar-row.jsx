@@ -7,6 +7,52 @@ import styles from './debug-timeline.css';
 import Event from './event.jsx';
 import {DEFAULT_THEME, getColorsForTheme} from '../../lib/themes';
 import VM from 'scratch-vm';
+import {defineMessages, FormattedMessage} from 'react-intl';
+
+const restartMessages = defineMessages({
+    restart: {
+        id: 'gui.debugTimeline.scriptRestarted',
+        defaultMessage: 'Script interrupted and restarted',
+        description: 'Timeline marker for a script interrupted by another trigger'
+    },
+    greenFlag: {
+        id: 'gui.debugTimeline.scriptRestartedGreenFlag',
+        defaultMessage: 'Script interrupted and restarted by the green flag',
+        description: 'Timeline marker for a script restarted by the green flag'
+    },
+    greenFlagStop: {
+        id: 'gui.debugTimeline.scriptStoppedGreenFlag',
+        defaultMessage: 'Script stopped by the green flag',
+        description: 'Timeline marker for a script stopped by the green flag'
+    }
+});
+
+/**
+ * Draw a labeled interruption marker at its compressed timeline position.
+ * @param {object} props Marker cause, time and timeline scale.
+ * @returns {React.Element} The accessible marker.
+ */
+const ThreadBoundaryMarker = ({cause, timestamp, timeTicks, tickSize}) => (
+    <FormattedMessage {...restartMessages[cause]}>
+        {label => (
+            <span
+                aria-label={label}
+                className={`${styles.restartMarker} ${cause === 'restart' ?
+                    styles.restartMarkerRed : styles.restartMarkerGreen}`}
+                role="img"
+                style={{left: `${getCompressedPlotPosition(timestamp, timeTicks, tickSize)}px`}}
+                title={label}
+            />
+        )}
+    </FormattedMessage>
+);
+
+ThreadBoundaryMarker.propTypes = {
+    cause: PropTypes.oneOf(['restart', 'greenFlag', 'greenFlagStop']).isRequired,
+    timestamp: PropTypes.number.isRequired,
+    timeTicks: PropTypes.arrayOf(PropTypes.number).isRequired,
+    tickSize: PropTypes.number.isRequired
+};
 
 /**
  * Resolve a recorded opcode to the current Scratch palette color.
@@ -207,7 +253,7 @@ const ActiveBarElement = ({
 
     const waitPeriods = activeThread.waitPeriods || [];
     const blockSections = activeThread.blockSections || [];
-    const sections = blockSections.map(section => {
+    const sections = blockSections.map((section, index) => {
         const sectionEnd = section.end === null ? end : Math.min(section.end, end);
         const sectionLeft = getCompressedPlotPosition(section.start, timeTicks, tickSize) - left;
         const sectionWidth = getCompressedPlotPosition(sectionEnd, timeTicks, tickSize) -
@@ -215,6 +261,8 @@ const ActiveBarElement = ({
         return {
             section: section,
             end: sectionEnd,
+            endSnapshotIndex: blockSections[index + 1] ?
+                blockSections[index + 1].snapshotIndex : activeThread.endSnapshotIndex,
             left: sectionLeft,
             width: Math.max(1, sectionWidth),
             title: getSectionTitle(section, sectionEnd, blockLabels, locale)
@@ -263,7 +311,12 @@ const ActiveBarElement = ({
             <div className={styles.trackBar}>
                 <div
                     className={styles.trackBarContent}
-                    onClick={() => onSelectBar(activeThread.start, end)}
+                    onClick={() => (typeof activeThread.startSnapshotIndex === 'number' ?
+                        onSelectBar(
+                            activeThread.start, end, null,
+                            activeThread.startSnapshotIndex, activeThread.endSnapshotIndex
+                        ) :
+                        onSelectBar(activeThread.start, end))}
                 >
                     {/* Render block sections within the active thread */}
                     {sections.map((entry, index) => {
@@ -275,7 +328,9 @@ const ActiveBarElement = ({
                          */
                         const selectSection = event => {
                             event.stopPropagation();
-                            onSelectBar(section.start, entry.end, section.blockId);
+                            onSelectBar(
+                                section.start, entry.end, section.blockId, section.snapshotIndex, entry.endSnapshotIndex
+                            );
                         };
                         /* eslint-disable react/jsx-no-bind */
                         return (
@@ -340,8 +395,11 @@ ActiveBarElement.propTypes = {
         start: PropTypes.number.isRequired,
         end: PropTypes.number,
         hasEnded: PropTypes.bool.isRequired,
+        startSnapshotIndex: PropTypes.number,
+        endSnapshotIndex: PropTypes.number,
         blockSections: PropTypes.arrayOf(PropTypes.shape({
             start: PropTypes.number.isRequired,
+            snapshotIndex: PropTypes.number,
             end: PropTypes.number,
             blockId: PropTypes.string,
             opcode: PropTypes.string,
@@ -431,6 +489,22 @@ const ActiveBarRow = ({
                 locale={locale}
                 onSelectBar={onSelectBar}
             />
+            {threadData.restartCause &&
+                <ThreadBoundaryMarker
+                    cause={threadData.restartCause}
+                    tickSize={tickSize}
+                    timeTicks={timeTicks}
+                    timestamp={threadData.start}
+                />
+            }
+            {threadData.stopCause === 'greenFlag' &&
+                <ThreadBoundaryMarker
+                    cause="greenFlagStop"
+                    tickSize={tickSize}
+                    timeTicks={timeTicks}
+                    timestamp={threadData.end}
+                />
+            }
             {broadcastsSent.length > 0 &&
                 <BroadcastsOnRow
                     broadcastsSent={broadcastsSent}

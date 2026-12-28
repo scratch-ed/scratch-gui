@@ -10,6 +10,14 @@ const WAITING_BLOCK_OPCODES = new Set([
 const WAITING_THREAD_STATUSES = new Set([1, 2, 3]);
 
 /**
+ * Apply the VM's active-thread criteria to a serialized thread.
+ * @param {object} thread Serialized runtime thread.
+ * @returns {boolean} Whether the thread can still execute.
+ */
+const isActiveSerializedThread = thread =>
+    !thread.isKilled && Array.isArray(thread.stack) && thread.stack.length > 0 && thread.status !== 4;
+
+/**
  * Check whether the runtime contains a live non-monitor project thread.
  * @param {object} runtime The Scratch VM runtime.
  * @returns {boolean} Whether a project thread is still present.
@@ -19,4 +27,4 @@ const hasProjectThreads = runtime => runtime.threads.some(thread =>
     thread.status !== thread.constructor.STATUS_DONE
 );
 
-export {WAITING_BLOCK_OPCODES, WAITING_THREAD_STATUSES, hasProjectThreads};
+export {WAITING_BLOCK_OPCODES, WAITING_THREAD_STATUSES, hasProjectThreads, isActiveSerializedThread};
