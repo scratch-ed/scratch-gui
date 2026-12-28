@@ -30,6 +30,13 @@ export const getBounds = (time, size) => {
     };
 };
 
+/**
+ * Get the compressed plot position for a given timestamp.
+ * @param {number} timestamp The timestamp to position.
+ * @param {Array<number>} ticks The array of time ticks.
+ * @param {number} size The size of each compressed segment.
+ * @returns {number} The compressed plot position.
+ */
 export const getCompressedPlotPosition = (timestamp, ticks, size) => {
     if (ticks.length < 2 || timestamp < ticks[0]) return 0;
 

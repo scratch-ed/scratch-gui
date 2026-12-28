@@ -15,11 +15,15 @@ import {getNonWaitActivityRanges, hasNonWaitActivity} from './timeline-utils.js'
 import {getKeyHolds, getKeyLanes, getKeyRecordingEnd, prepareKeyHoldDisplay} from './key-holds.js';
 import KeySelector from './key-selector.jsx';
 import DebugTimelineControls from '../../containers/debug-timeline-controls.jsx';
-import {areProjectThreadsWaiting, hasProjectThreads} from '../../lib/timeline-wait.js';
+import {hasProjectThreads} from '../../lib/timeline-wait.js';
+import {addBlockSections} from './block-sections.js';
+import {getBlockLabels} from './block-labels.js';
+import {isTimeTravel2020} from '../../reducers/time-travel';
+import log from '../../lib/log';
 
-// Interval constants for refreshing the timeline and checking waiting threads.
-const REFRESH_INTERVAL = 30000;
-const WAIT_CHECK_INTERVAL = 100;
+// Refresh intervals for the debug timeline based on activity state
+const ACTIVE_REFRESH_INTERVAL = 10000;
+const IDLE_REFRESH_DELAY = 1000;
 
 const getCategories = (activeThreads, hasEvents) => {
     const names = [];
@@ -123,6 +127,21 @@ const generateTimelineCuts = (activeThreads, events, timestampEnd, size) => {
             if (period.end !== null) {
                 timeTicks.add(period.end);
             }
+            // Preserve observed wait boundaries on the shared compression grid.
+            (period.waitPeriods || []).forEach(wait => {
+                const start = Math.max(0, period.start, wait.start);
+                const end = Math.min(timestampEnd, period.end === null ? timestampEnd : period.end,
+                    wait.end === null ? timestampEnd : wait.end);
+                if (start >= end) return;
+                timeTicks.add(start);
+                timeTicks.add(end);
+                (period.blockSections || []).forEach(section => {
+                    if (section.start > start && section.start < end) timeTicks.add(section.start);
+                    if (section.end !== null && section.end > start && section.end < end) {
+                        timeTicks.add(section.end);
+                    }
+                });
+            });
         });
     });
     const activeEventTimes = new Set(
@@ -162,39 +181,155 @@ const createBroadcastEventMap = (events, target) => {
     return broadcastMap;
 };
 
+/**
+ * Scroll the visible code workspace to an observed block.
+ * @param {string} blockId The recorded block ID.
+ * @param {string} editingTarget The target represented by the timeline.
+ * @param {object} vm The current VM.
+ * @param {boolean} useCatBlocks Whether the editor uses cat blocks.
+ * @returns {boolean} Whether the workspace was scrolled to the block.
+ */
+const centerTimelineBlock = (blockId, editingTarget, vm, useCatBlocks) => {
+    if (!blockId) return false;
+    if (!vm.editingTarget || vm.editingTarget.id !== editingTarget) {
+        log.warn('Cannot locate timeline block: the editing target has changed.', blockId);
+        return false;
+    }
+
+    const Blockly = useCatBlocks ? require('cat-blocks') : require('scratch-blocks');
+    const workspace = Blockly.getMainWorkspace();
+    if (!workspace || !workspace.rendered || !workspace.isVisible() || !workspace.scrollbar) {
+        log.warn('Cannot locate timeline block: the code workspace is unavailable.', blockId);
+        return false;
+    }
+    const block = workspace.getBlockById(blockId);
+    if (!block) {
+        log.warn('Cannot locate timeline block in the code workspace:', blockId);
+        return false;
+    }
+    const metrics = workspace.getMetrics();
+    if (!metrics || metrics.viewWidth <= 0 || metrics.viewHeight <= 0) {
+        log.warn('Cannot locate timeline block: the code workspace has no visible area.', blockId);
+        return false;
+    }
+
+    // Unlike getHeightWidth(), these dimensions exclude blocks following this one.
+    const position = block.getRelativeToSurfaceXY();
+    const scale = workspace.scale;
+    const flyout = workspace.getFlyout();
+    const flyoutWidth = flyout && flyout.isVisible() ? Math.min(metrics.flyoutWidth, metrics.viewWidth) : 0;
+    const visibleWidth = metrics.viewWidth - flyoutWidth;
+    if (visibleWidth <= 0) {
+        log.warn('Cannot locate timeline block: the flyout covers the code workspace.', blockId);
+        return false;
+    }
+    const direction = workspace.RTL ? -1 : 1;
+    const blockX = (position.x * scale) + (direction * Math.min(block.width * scale, visibleWidth) / 2);
+    const blockY = (position.y * scale) + (Math.min(block.height * scale, metrics.viewHeight) / 2);
+    const viewCenterX = (metrics.viewWidth + (direction * flyoutWidth)) / 2;
+    workspace.scrollbar.set(
+        blockX - metrics.contentLeft - viewCenterX,
+        blockY - metrics.contentTop - (metrics.viewHeight / 2)
+    );
+    return true;
+};
+
 const DebugTimeline = ({
-    vm, paused, activeThreads, zoomLevel, timeFrame, activeTargetName, timestamps, events,
-    locateActive, setFrame, onLocateActiveBullet, onBroadcastClick, visibleKeys, onSetVisibleKeys,
-    minimized, onToggleMinimized
+    vm, theme, locale = 'en', useCatBlocks, editingTarget, targetRevision,
+    paused, activeThreads, zoomLevel, timeFrame, activeTargetName, timestamps, events,
+    locateActive, setFrame, onLocateActiveBullet, onBroadcastClick, onRevealCode, visibleKeys, onSetVisibleKeys,
+    minimized, onToggleMinimized, keyHeld
 }) => {
-    const categories = getCategories(activeThreads, events !== null && events.length > 0);
+    const deferDetails = minimized || keyHeld;
+    const categories = deferDetails ? [] : getCategories(activeThreads, events !== null && events.length > 0);
     const [showRedHolds, setShowRedHolds] = useState(false);
     const [showSeparate, setShowSeparate] = useState(false);
     const handleShowRedHoldsChange = useCallback(event => setShowRedHolds(event.target.checked), []);
     const handleShowSeparateChange = useCallback(event => setShowSeparate(event.target.checked), []);
-    const broadcastEventMap = createBroadcastEventMap(events, activeTargetName);
+    const broadcastEventMap = deferDetails ? new Map() : createBroadcastEventMap(events, activeTargetName);
+    const [labelState, setLabelState] = useState(null);
+    const [projectRevision, setProjectRevision] = useState(0);
+    const labelCache = useRef({target: null, locale: null, useCatBlocks: null, labels: new Map()});
+
+    // Update label cache when project or target changes.
+    useEffect(() => {
+        const handleProjectChanged = () => setProjectRevision(revision => revision + 1);
+        vm.on('PROJECT_CHANGED', handleProjectChanged);
+        return () => vm.removeListener('PROJECT_CHANGED', handleProjectChanged);
+    }, [vm]);
+
+    // Clear label cache when the target changes.
+    useEffect(() => {
+        if (deferDetails) return;
+        const target = editingTarget && vm.runtime.getTargetById(editingTarget);
+        const cache = labelCache.current;
+        // If the target, locale, or block system has changed, reset the label cache.
+        if (cache.target !== target || cache.locale !== locale || cache.useCatBlocks !== useCatBlocks) {
+            labelCache.current = {target: target, locale: locale, useCatBlocks: useCatBlocks, labels: new Map()};
+        }
+        // Collect all unique block IDs from the active threads to prepare for label resolution.
+        const ids = new Set();
+        activeThreads.forEach(thread => thread.periods.forEach(period =>
+            (period.blockSections || []).forEach(section => {
+                if (section.blockId) ids.add(section.blockId);
+            })
+        ));
+        let labels = new Map();
+        try {
+            labels = getBlockLabels(target, Array.from(ids), locale, useCatBlocks, labelCache.current.labels);
+        } catch (error) {
+            log.warn('Failed to prepare timeline block labels:', error);
+            return;
+        }
+        setLabelState({
+            labels: labels,
+            vm: vm,
+            locale: locale,
+            editingTarget: editingTarget,
+            useCatBlocks: useCatBlocks
+        });
+    }, [activeThreads, vm, editingTarget, targetRevision, projectRevision, locale, useCatBlocks, deferDetails]);
+    // Keep compatible labels visible until the replacement map is ready.
+    const blockLabels = labelState && labelState.vm === vm && labelState.locale === locale &&
+        labelState.editingTarget === editingTarget && labelState.useCatBlocks === useCatBlocks ?
+        labelState.labels : new Map();
 
     const tickSize = Math.round(100 * zoomLevel);
 
-    const recordingEnd = getKeyRecordingEnd(timestamps, events);
+    const recordingEnd = deferDetails ? 0 : getKeyRecordingEnd(timestamps, events);
     const timestampEnd = Math.max(tickSize, Math.ceil(recordingEnd / tickSize) * tickSize);
-    const timeTicks = generateTimelineCuts(activeThreads, events, timestampEnd, tickSize);
+    const timeTicks = deferDetails ? [] : generateTimelineCuts(activeThreads, events, timestampEnd, tickSize);
 
-    const timestampToIndex = timestamps.reduce((map, item, index) => {
+    const timestampToIndex = deferDetails ? {} : timestamps.reduce((map, item, index) => {
         map[item] = index;
         return map;
     }, {});
 
-    const setFrameRange = (start, end) => {
+    /**
+     * Set the frame range for the timeline.
+     * @param {number} start The start timestamp.
+     * @param {number} end The end timestamp.
+     * @param {string} [blockId] The observed section's block ID, if applicable.
+     * @returns {void} Updates the frame range and centers the selected block.
+     */
+    const setFrameRange = (start, end, blockId) => {
         if (!paused) {
             vm.runtime.pause();
         }
         const index1 = timestampToIndex[start];
-        const index2 = timestampToIndex[end] ? timestampToIndex[end] : timestamps.length - 1;
-        if (timeFrame < index1 || timeFrame >= index2) {
+        // If the end timestamp is less than or equal to the start timestamp, we only need to set the frame to the start index.
+        if (end <= start) {
             setFrame(index1);
         } else {
-            setFrame(timeFrame + 1);
+            const index2 = timestampToIndex[end] ? timestampToIndex[end] : timestamps.length - 1;
+            if (timeFrame < index1 || timeFrame >= index2) {
+                setFrame(index1);
+            } else {
+                setFrame(timeFrame + 1);
+            }
+        }
+        if (centerTimelineBlock(blockId, editingTarget, vm, useCatBlocks) && onRevealCode) {
+            onRevealCode();
         }
     };
 
@@ -202,11 +337,11 @@ const DebugTimeline = ({
         nextTick - tick > tickSize && !hasNonWaitActivity(activeThreads, tick, nextTick),
     [activeThreads, tickSize]);
 
-    const recorded = getKeyHolds(events, activeTargetName, visibleKeys);
-    const display = prepareKeyHoldDisplay(
+    const recorded = deferDetails ? {holds: [], events: []} : getKeyHolds(events, activeTargetName, visibleKeys);
+    const display = deferDetails ? recorded : prepareKeyHoldDisplay(
         recorded.holds, recorded.events, showRedHolds, timeTicks, tickSize, isGap, recordingEnd
     );
-    const {lanes, generalEvents} = showSeparate ?
+    const {lanes, generalEvents} = showSeparate && !deferDetails ?
         getKeyLanes(display.holds, display.events) : {lanes: [], generalEvents: display.events};
 
     const rulerIndicatorRef = useRef(null);
@@ -257,49 +392,33 @@ const DebugTimeline = ({
                 hidden={minimized}
                 id="debug-timeline-details"
             >
-                <div className={styles.content}>
-                    <div className={styles.debug}>
-                        <div className={styles.categoryListContainer}>
-                            <Category
-                                categories={categories}
-                                eventKeys={lanes.map(lane => lane.key)}
-                            />
-                        </div>
-                        <div>
-                            <Ruler
-                                timeTicks={timeTicks}
-                                currentTick={timestamps[timeFrame]}
-                                tickSize={tickSize}
-                                isGap={isGap}
-                            />
-                            <div className={styles.rows}>
-                                <GridProvider
+                {!deferDetails && (
+                    <div className={styles.content}>
+                        <div className={styles.debug}>
+                            <div className={styles.categoryListContainer}>
+                                <Category
+                                    categories={categories}
+                                    eventKeys={lanes.map(lane => lane.key)}
+                                />
+                            </div>
+                            <div>
+                                <Ruler
                                     timeTicks={timeTicks}
+                                    currentTick={timestamps[timeFrame]}
                                     tickSize={tickSize}
                                     isGap={isGap}
-                                >
-                                    <div className={styles.eventsGroup}>
-                                        <Row id={'events'}>
-                                            <EventsBarRow
-                                                activeTargetName={activeTargetName}
-                                                events={generalEvents}
-                                                holds={showSeparate ? [] : display.holds}
-                                                timeTicks={timeTicks}
-                                                tickSize={tickSize}
-                                                isGap={isGap}
-                                                timestampEnd={recordingEnd}
-                                                onBroadcastClick={onBroadcastClick}
-                                            />
-                                        </Row>
-                                        {lanes.map(lane => (
-                                            <Row
-                                                key={`key-${lane.key}`}
-                                                id={`key-${lane.key}`}
-                                            >
+                                />
+                                <div className={styles.rows}>
+                                    <GridProvider
+                                        timeTicks={timeTicks}
+                                        isGap={isGap}
+                                    >
+                                        <div className={styles.eventsGroup}>
+                                            <Row id={'events'}>
                                                 <EventsBarRow
                                                     activeTargetName={activeTargetName}
-                                                    events={lane.events}
-                                                    holds={lane.holds}
+                                                    events={generalEvents}
+                                                    holds={showSeparate ? [] : display.holds}
                                                     timeTicks={timeTicks}
                                                     tickSize={tickSize}
                                                     isGap={isGap}
@@ -307,30 +426,51 @@ const DebugTimeline = ({
                                                     onBroadcastClick={onBroadcastClick}
                                                 />
                                             </Row>
+                                            {lanes.map(lane => (
+                                                <Row
+                                                    key={`key-${lane.key}`}
+                                                    id={`key-${lane.key}`}
+                                                >
+                                                    <EventsBarRow
+                                                        activeTargetName={activeTargetName}
+                                                        events={lane.events}
+                                                        holds={lane.holds}
+                                                        timeTicks={timeTicks}
+                                                        tickSize={tickSize}
+                                                        isGap={isGap}
+                                                        timestampEnd={recordingEnd}
+                                                        onBroadcastClick={onBroadcastClick}
+                                                    />
+                                                </Row>
+                                            ))}
+                                        </div>
+                                        {Array.from(activeThreads.entries()).map(([threadId, {periods}]) => (
+                                            <Row
+                                                key={`row-${threadId}`}
+                                                id={threadId}
+                                            >
+                                                <ActiveBarRow
+                                                    threadId={threadId}
+                                                    periods={periods}
+                                                    timeTicks={timeTicks}
+                                                    broadcastsSent={broadcastEventMap.get(threadId) || []}
+                                                    lastTimestamp={timestamps ? timestamps[timestamps.length - 1] : 0}
+                                                    tickSize={tickSize}
+                                                    isGap={isGap}
+                                                    theme={theme}
+                                                    vm={vm}
+                                                    locale={locale}
+                                                    blockLabels={blockLabels}
+                                                    onSelectBar={setFrameRange}
+                                                />
+                                            </Row>
                                         ))}
-                                    </div>
-                                    {Array.from(activeThreads.entries()).map(([threadId, {periods}]) => (
-                                        <Row
-                                            key={`row-${threadId}`}
-                                            id={threadId}
-                                        >
-                                            <ActiveBarRow
-                                                threadId={threadId}
-                                                periods={periods}
-                                                timeTicks={timeTicks}
-                                                broadcastsSent={broadcastEventMap.get(threadId) || []}
-                                                lastTimestamp={timestamps ? timestamps[timestamps.length - 1] : 0}
-                                                tickSize={tickSize}
-                                                isGap={isGap}
-                                                onSelectBar={setFrameRange}
-                                            />
-                                        </Row>
-                                    ))}
-                                </GridProvider>
+                                    </GridProvider>
+                                </div>
                             </div>
                         </div>
                     </div>
-                </div>
+                )}
             </div>
         </div>
     );
@@ -338,6 +478,11 @@ const DebugTimeline = ({
 
 DebugTimeline.propTypes = {
     vm: PropTypes.instanceOf(VM).isRequired,
+    theme: PropTypes.string,
+    locale: PropTypes.string,
+    useCatBlocks: PropTypes.bool,
+    editingTarget: PropTypes.string,
+    targetRevision: PropTypes.shape({id: PropTypes.string}),
     paused: PropTypes.bool,
     activeThreads: PropTypes.instanceOf(Map).isRequired,
     timeFrame: PropTypes.number,
@@ -349,72 +494,127 @@ DebugTimeline.propTypes = {
     locateActive: PropTypes.bool,
     onLocateActiveBullet: PropTypes.func,
     onBroadcastClick: PropTypes.func,
+    onRevealCode: PropTypes.func,
     minimized: PropTypes.bool.isRequired,
+    keyHeld: PropTypes.bool,
     onToggleMinimized: PropTypes.func.isRequired,
     visibleKeys: PropTypes.arrayOf(PropTypes.string).isRequired,
     onSetVisibleKeys: PropTypes.func.isRequired
 };
 
-const MemoizedDebugTimeline = React.memo(DebugTimeline);
+/**
+ * Skip hidden or held timeline updates while keeping collapse and key controls responsive.
+ * @param {object} previous Previously rendered props.
+ * @param {object} next Incoming props.
+ * @returns {boolean} Whether the timeline view can reuse its previous render.
+ */
+const MemoizedDebugTimeline = React.memo(DebugTimeline, (previous, next) => {
+    if (previous.minimized !== next.minimized) return false;
+    if (next.minimized) {
+        return previous.visibleKeys === next.visibleKeys &&
+            previous.onSetVisibleKeys === next.onSetVisibleKeys &&
+            previous.onToggleMinimized === next.onToggleMinimized;
+    }
+    return next.keyHeld || (Object.keys(previous).length === Object.keys(next).length &&
+        Object.keys(previous).every(key => key === 'keyHeld' || Object.is(previous[key], next[key])));
+});
 
 /**
  * Copy the history visible to the timeline, including reducer-mutated periods.
  * @param {object} props The latest connected debugger state.
  * @returns {object} An independent display snapshot.
  */
-const snapshotTimeline = props => ({
-    activeThreads: new Map(Array.from(props.activeThreads, ([id, thread]) => [
+const snapshotTimeline = props => {
+    const activeThreads = new Map(Array.from(props.activeThreads, ([id, thread]) => [
         id,
         {
             ...thread,
             periods: thread.periods.map(period => ({
                 ...period,
+                blockSections: [],
                 waitPeriods: (period.waitPeriods || []).map(wait => ({...wait}))
             }))
         }
-    ])),
-    timestamps: props.timestamps,
-    events: props.events,
-    timeFrame: props.timeFrame,
-    activeTargetName: props.activeTargetName
-});
+    ]));
+    const target = props.vm.runtime.getTargetById(props.editingTarget);
+    const snapshots = props.context && props.context.log ? props.context.log.snapshots : [];
+    addBlockSections(activeThreads, snapshots, props.editingTarget, target);
+    return {
+        activeThreads: activeThreads,
+        timestamps: props.timestamps,
+        events: props.events,
+        timeFrame: props.timeFrame,
+        activeTargetName: props.activeTargetName,
+        targetRevision: props.targetRevision
+    };
+};
 
 /**
- * Keep recording updates separate from the expensive debug timeline view.
+ * Controller for managing the debug timeline display state.
+ * Handles efficient updates and rendering of the debug timeline based on the current state and VM activity.
+ * Rendering occurs when:
+ * - The timeline is not minimized.
+ * - The debugger is paused.
+ * - The idle refresh period has elapsed.
+ * - The active refresh period has elapsed.
  */
 class DebugTimelineController extends React.Component {
     constructor (props) {
         super(props);
-        this.state = {display: snapshotTimeline(props)};
-        this.published = props;
+        this.state = {display: props.minimized ? {
+            activeThreads: new Map(),
+            timestamps: [],
+            events: [],
+            timeFrame: props.timeFrame,
+            activeTargetName: props.activeTargetName,
+            targetRevision: props.targetRevision
+        } : snapshotTimeline(props)};
+        this.published = props.minimized ? null : props;
         this.lastRefresh = Date.now();
         this.refreshTimer = null;
-        this.refreshIsImmediate = false;
-        this.waitRefresh = false;
-        this.waitTimer = null;
-        this.allWaiting = false;
+        this.refreshKind = null;
+        this.refreshDeadline = null;
+        this.runSignal = props.running;
+        this.idleSince = this.runSignal || hasProjectThreads(props.vm.runtime) ? null : Date.now();
+        this.idlePublished = false;
         this.refresh = this.refresh.bind(this);
-        this.checkWaiting = this.checkWaiting.bind(this);
+        this.handleRunStart = this.handleRunStart.bind(this);
+        this.handleRunStop = this.handleRunStop.bind(this);
     }
 
     /**
-     * Start the interval for checking waiting threads.
+     * Observe run-status changes even when no further snapshots are recorded.
+     * @returns {void}
      */
     componentDidMount () {
-        this.waitTimer = setInterval(this.checkWaiting, WAIT_CHECK_INTERVAL);
+        this.props.vm.runtime.on('PROJECT_RUN_START', this.handleRunStart);
+        this.props.vm.runtime.on('PROJECT_RUN_STOP', this.handleRunStop);
     }
 
     /**
      * Handle updates to the component and schedule a refresh if the history has changed.
+     * @param {object} previousProps Props before the update.
+     * @returns {void}
      */
     componentDidUpdate (previousProps) {
-        const historyChanged = this.hasUnpublishedHistory();
-        if (!historyChanged) {
-            return;
+        if (previousProps.vm !== this.props.vm) {
+            // If the VM instance has changed, remove old listeners and add new ones. 
+            // Reset run signal and idle tracking.
+            previousProps.vm.runtime.removeListener('PROJECT_RUN_START', this.handleRunStart);
+            previousProps.vm.runtime.removeListener('PROJECT_RUN_STOP', this.handleRunStop);
+            this.props.vm.runtime.on('PROJECT_RUN_START', this.handleRunStart);
+            this.props.vm.runtime.on('PROJECT_RUN_STOP', this.handleRunStop);
+            this.runSignal = this.props.running;
+            this.idleSince = null;
+            this.idlePublished = false;
         }
 
-        const runtime = this.props.vm.runtime;
-        const immediate = this.props.paused || !hasProjectThreads(runtime) ||
+        // Update activity state and determine if an immediate refresh is needed.
+        this.updateActivity();
+        const immediate = previousProps.minimized ||
+            (this.props.paused && (!previousProps.paused ||
+                (!previousProps.keyHeld && previousProps.timeFrame !== this.props.timeFrame))) ||
+            previousProps.vm !== this.props.vm ||
             previousProps.editingTarget !== this.props.editingTarget ||
             previousProps.context !== this.props.context ||
             this.props.numberOfFrames < previousProps.numberOfFrames;
@@ -422,11 +622,60 @@ class DebugTimelineController extends React.Component {
     }
 
     /**
-     * Clear timers when the component is unmounted.
+     * Clear timers and run-status listeners when the component is unmounted.
+     * @returns {void}
      */
     componentWillUnmount () {
+        this.cancelRefresh();
+        this.props.vm.runtime.removeListener('PROJECT_RUN_START', this.handleRunStart);
+        this.props.vm.runtime.removeListener('PROJECT_RUN_STOP', this.handleRunStop);
+    }
+
+    /**
+     * Record activity when the VM reports that a project run has started.
+     * @returns {void}
+     */
+    handleRunStart () {
+        this.runSignal = true;
+        this.updateActivity();
+        this.scheduleRefresh(false);
+    }
+
+    /**
+     * Begin an idle period after the VM reports that project scripts stopped.
+     * @returns {void}
+     */
+    handleRunStop () {
+        this.runSignal = false;
+        this.updateActivity();
+        this.scheduleRefresh(false);
+    }
+
+    /**
+     * Track continuous activity and idle periods for the project threads.
+     * @returns {boolean} Whether a project thread is active or starting.
+     */
+    updateActivity () {
+        const active = this.runSignal || hasProjectThreads(this.props.vm.runtime);
+        if (active) {
+            this.idleSince = null;
+            this.idlePublished = false;
+        } else if (this.idleSince === null) {
+            this.idleSince = Date.now();
+            this.idlePublished = false;
+        }
+        return active;
+    }
+
+    /**
+     * Cancel the pending publication without changing recorded history.
+     * @returns {void}
+     */
+    cancelRefresh () {
         clearTimeout(this.refreshTimer);
-        clearInterval(this.waitTimer);
+        this.refreshTimer = null;
+        this.refreshKind = null;
+        this.refreshDeadline = null;
     }
 
     /**
@@ -436,7 +685,8 @@ class DebugTimelineController extends React.Component {
     hasUnpublishedHistory () {
         const previous = this.published;
         const current = this.props;
-        return previous.activeThreads !== current.activeThreads ||
+        return !previous || previous.vm !== current.vm ||
+            previous.activeThreads !== current.activeThreads ||
             previous.timestamps !== current.timestamps ||
             previous.events !== current.events ||
             previous.timeFrame !== current.timeFrame ||
@@ -446,26 +696,52 @@ class DebugTimelineController extends React.Component {
     }
 
     /**
-     * Schedule one trailing refresh without postponing a continuous stream.
+     * Detect key input recorded since the last displayed history.
+     * @returns {boolean} Whether unpublished keyboard transitions exist.
+     */
+    hasUnpublishedKeyTransitions () {
+        const previous = this.published && this.published.events;
+        const current = this.props.events;
+        if (!previous || current.length < previous.length ||
+            (previous.length > 0 && current[previous.length - 1] !== previous[previous.length - 1])) {
+            return false;
+        }
+        return current.slice(previous.length).some(event => event.type === 'keyTransition');
+    }
+
+    /**
+     * Schedule a trailing publication without postponing a continuous stream.
      * @param {boolean} immediate Whether to refresh after the current VM turn.
-     * @param {boolean} waitOnly Whether the refresh depends on threads still waiting.
      * @returns {void}
      */
-    scheduleRefresh (immediate, waitOnly = false) {
-        if (immediate && this.refreshTimer !== null) {
-            if (this.refreshIsImmediate) {
-                this.waitRefresh = this.waitRefresh && waitOnly;
-                return;
-            }
-            clearTimeout(this.refreshTimer);
-            this.refreshTimer = null;
+    scheduleRefresh (immediate) {
+        // Determine if a refresh is necessary based on current activity and idle state.
+        if (this.props.keyHeld || this.props.minimized || !this.hasUnpublishedHistory()) {
+            this.cancelRefresh();
+            return;
         }
-        if (this.refreshTimer === null) {
-            const delay = immediate ? 0 : Math.max(0, REFRESH_INTERVAL - (Date.now() - this.lastRefresh));
-            this.refreshIsImmediate = immediate;
-            this.waitRefresh = waitOnly;
-            this.refreshTimer = setTimeout(this.refresh, delay);
+        // If an immediate refresh is already scheduled, do not schedule another one.
+        if (this.refreshKind === 'immediate') {
+            return;
         }
+
+        // Update activity state and determine if an immediate refresh is needed.
+        const active = this.updateActivity();
+        const pendingIdleKey = !active && this.idlePublished && this.hasUnpublishedKeyTransitions();
+        if (!immediate && !active && this.idlePublished && !pendingIdleKey) {
+            this.cancelRefresh();
+            return;
+        }
+        const kind = immediate ? 'immediate' : (active ? 'active' : 'idle');
+        const deadline = immediate ? Date.now() :
+            (active ? this.lastRefresh + ACTIVE_REFRESH_INTERVAL :
+                Math.max(this.idleSince, pendingIdleKey ? this.lastRefresh : this.idleSince) + IDLE_REFRESH_DELAY);
+        if (this.refreshKind === kind && this.refreshDeadline === deadline) return;
+
+        this.cancelRefresh();
+        this.refreshKind = kind;
+        this.refreshDeadline = deadline;
+        this.refreshTimer = setTimeout(this.refresh, Math.max(0, deadline - Date.now()));
     }
 
     /**
@@ -473,34 +749,25 @@ class DebugTimelineController extends React.Component {
      * @returns {void}
      */
     refresh () {
+        const kind = this.refreshKind;
         this.refreshTimer = null;
-        if (this.waitRefresh && !this.props.paused && hasProjectThreads(this.props.vm.runtime) &&
-            !areProjectThreadsWaiting(this.props.vm.runtime)) {
-            this.allWaiting = false;
-            this.waitRefresh = false;
+        this.refreshKind = null;
+        this.refreshDeadline = null;
+        if (this.props.keyHeld || this.props.minimized) {
+            return;
+        }
+        const active = this.updateActivity();
+        if ((kind === 'idle' && active) || (kind === 'active' && !active)) {
             this.scheduleRefresh(false);
             return;
         }
-        this.waitRefresh = false;
         if (!this.hasUnpublishedHistory()) {
             return;
         }
+        if (kind === 'idle') this.idlePublished = true;
         this.published = this.props;
         this.lastRefresh = Date.now();
         this.setState({display: snapshotTimeline(this.props)});
-    }
-
-    /**
-     * Detect an all-project wait even when no new snapshot is produced.
-     * @returns {void}
-     */
-    checkWaiting () {
-        const runtime = this.props.vm.runtime;
-        const waiting = !this.props.paused && areProjectThreadsWaiting(runtime);
-        if (waiting && !this.allWaiting && this.hasUnpublishedHistory()) {
-            this.scheduleRefresh(true, true);
-        }
-        this.allWaiting = waiting;
     }
 
     /**
@@ -512,14 +779,20 @@ class DebugTimelineController extends React.Component {
         return (
             <MemoizedDebugTimeline
                 {...display}
+                keyHeld={this.props.keyHeld}
                 locateActive={this.props.locateActive}
                 minimized={this.props.minimized}
                 onBroadcastClick={this.props.onBroadcastClick}
+                onRevealCode={this.props.onRevealCode}
                 onLocateActiveBullet={this.props.onLocateActiveBullet}
                 onSetVisibleKeys={this.props.onSetVisibleKeys}
                 onToggleMinimized={this.props.onToggleMinimized}
                 paused={this.props.paused}
                 setFrame={this.props.setFrame}
+                theme={this.props.theme}
+                locale={this.props.locale}
+                editingTarget={this.props.editingTarget}
+                useCatBlocks={this.props.useCatBlocks}
                 visibleKeys={this.props.visibleKeys}
                 vm={this.props.vm}
                 zoomLevel={this.props.zoomLevel}
@@ -533,28 +806,70 @@ DebugTimelineController.propTypes = {
     editingTarget: PropTypes.string,
     // eslint-disable-next-line react/forbid-prop-types
     context: PropTypes.object,
+    keyHeld: PropTypes.bool.isRequired,
     numberOfFrames: PropTypes.number,
     running: PropTypes.bool
 };
 
-const mapStateToProps = state => ({
-    vm: state.scratchGui.vm,
-    paused: state.scratchGui.timeSlider.paused,
-    activeThreads: state.scratchGui.timeSlider.activeThreads,
-    timeFrame: state.scratchGui.timeSlider.timeFrame,
-    editingTarget: state.scratchGui.targets.editingTarget,
-    activeTargetName: state.scratchGui.targets.editingTarget === state.scratchGui.targets.stage.id ?
-        state.scratchGui.targets.stage.name :
-        state.scratchGui.targets.sprites[state.scratchGui.targets.editingTarget]?.name,
-    context: state.scratchGui.timeSlider.context,
-    running: state.scratchGui.vmStatus.running,
-    numberOfFrames: state.scratchGui.timeSlider.numberOfFrames,
-    timestamps: state.scratchGui.timeSlider.timestamps,
-    events: state.scratchGui.timeSlider.events,
-    visibleKeys: state.scratchGui.timeSlider.visibleKeys,
-    zoomLevel: state.scratchGui.timeSlider.debugZoomLevel,
-    locateActive: state.scratchGui.timeSlider.locateDebugBullet,
-});
+/**
+ * Track physical Scratch keys incrementally as keyboard events reach Redux.
+ * @returns {Function} A per-timeline Redux selector.
+ */
+const makeMapStateToProps = () => {
+    let previousVm;
+    let previousEvents;
+    let heldKeys = new Set();
+
+    return state => {
+        const vm = state.scratchGui.vm;
+        const events = state.scratchGui.timeSlider.events;
+        // Determine if the keyboard state needs to be recalculated based on changes in the VM or events history.
+        if (vm !== previousVm || !previousEvents || events.length < previousEvents.length ||
+            (previousEvents.length > 0 && events[previousEvents.length - 1] !==
+                previousEvents[previousEvents.length - 1])) {
+            // History replacement is not a physical key release.
+            heldKeys = new Set(vm.runtime.ioDevices.keyboard._keysPressed);
+        } else if (events !== previousEvents) {
+            events.slice(previousEvents.length).forEach(event => {
+                if (event.type === 'keyTransition') {
+                    if (event.data.isDown) {
+                        heldKeys.add(event.data.key);
+                    } else {
+                        heldKeys.delete(event.data.key);
+                    }
+                }
+            });
+        }
+        previousVm = vm;
+        previousEvents = events;
+
+        return {
+            vm: vm,
+            theme: state.scratchGui.theme.theme,
+            locale: state.locales.locale,
+            useCatBlocks: isTimeTravel2020(state),
+            targetRevision: state.scratchGui.targets.editingTarget === state.scratchGui.targets.stage.id ?
+                state.scratchGui.targets.stage :
+                state.scratchGui.targets.sprites[state.scratchGui.targets.editingTarget],
+            paused: state.scratchGui.timeSlider.paused,
+            activeThreads: state.scratchGui.timeSlider.activeThreads,
+            timeFrame: state.scratchGui.timeSlider.timeFrame,
+            editingTarget: state.scratchGui.targets.editingTarget,
+            activeTargetName: state.scratchGui.targets.editingTarget === state.scratchGui.targets.stage.id ?
+                state.scratchGui.targets.stage.name :
+                state.scratchGui.targets.sprites[state.scratchGui.targets.editingTarget]?.name,
+            context: state.scratchGui.timeSlider.context,
+            running: state.scratchGui.vmStatus.running,
+            numberOfFrames: state.scratchGui.timeSlider.numberOfFrames,
+            timestamps: state.scratchGui.timeSlider.timestamps,
+            events: events,
+            keyHeld: heldKeys.size > 0,
+            visibleKeys: state.scratchGui.timeSlider.visibleKeys,
+            zoomLevel: state.scratchGui.timeSlider.debugZoomLevel,
+            locateActive: state.scratchGui.timeSlider.locateDebugBullet
+        };
+    };
+};
 
 const mapDispatchToProps = dispatch => ({
     onSetVisibleKeys: keys => dispatch(setVisibleKeys(keys)),
@@ -563,4 +878,4 @@ const mapDispatchToProps = dispatch => ({
 });
 
 export {DebugTimeline};
-export default connect(mapStateToProps, mapDispatchToProps)(DebugTimelineController);
+export default connect(makeMapStateToProps, mapDispatchToProps)(DebugTimelineController);
