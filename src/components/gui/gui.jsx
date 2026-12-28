@@ -40,6 +40,8 @@ import layout, {STAGE_SIZE_MODES} from '../../lib/layout-constants';
 import {resolveStageSize} from '../../lib/screen-utils';
 import {themeMap} from '../../lib/themes';
 import useCodeTimeline from './use-code-timeline';
+import centerWorkspaceBlock from '../../lib/block-workspace-navigation';
+import log from '../../lib/log';
 
 import styles from './gui.css';
 import addExtensionIcon from './icon--extensions.svg';
@@ -53,6 +55,7 @@ import broadcastIcon from '../timeline/broadcast.png';
 import TimeInterface from '../../containers/time-interface.jsx';
 import {TimeSliderMode, TimeSliderStates} from '../../reducers/time-slider.js';
 import {BLOCKS_TAB_INDEX} from '../../reducers/editor-tab';
+import {isTimeTravel2020} from '../../reducers/time-travel';
 
 /**
  * Internationalized messages for the GUI component.
@@ -97,6 +100,7 @@ const GUIComponent = props => {
     const [inspectGraphMounted, setInspectGraphMounted] = useState(false);
     const [timelineMinimized, setTimelineMinimized] = useState(false);
     const [measuredTimelineHeight, setMeasuredTimelineHeight] = useState(null);
+    const [receiverToLocate, setReceiverToLocate] = useState(null);
     const stageColumnRef = useRef(null);
     const timelineRef = useRef(null);
     const blocksWrapperRef = useRef(null);
@@ -185,6 +189,7 @@ const GUIComponent = props => {
         testsLoaded,
         theme,
         tipsLibraryVisible,
+        useCatBlocks,
         vm,
         ...componentProps
     } = omit(props, 'dispatch');
@@ -222,11 +227,53 @@ const GUIComponent = props => {
         setInspectOpen(false);
     }, []);
     /**
+     * Open the recorded receiver's editable target and Code tab.
+     * @param {object} receiver The original target and receiving block IDs.
+     * @returns {void} Schedules navigation after the workspace becomes visible.
+     */
+    const selectBroadcastReceiver = useCallback(receiver => {
+        if (!vm.runtime.getTargetById(receiver.targetId)) {
+            log.warn('Cannot locate broadcast receiver: the target no longer exists.', receiver.targetId);
+            return;
+        }
+        vm.setEditingTarget(receiver.targetId);
+        showCode();
+        onActivateTab(BLOCKS_TAB_INDEX);
+        setReceiverToLocate({targetId: receiver.targetId, blockId: receiver.blockId});
+    }, [vm, showCode, onActivateTab]);
+
+    /**
+     * Locate the original target containing the recorded sending script.
+     * @param {object} broadcast The recorded broadcast data.
+     * @returns {void} Opens the sender when its target is unambiguous.
+     */
+    const selectBroadcastSender = useCallback(broadcast => {
+        const blockId = broadcast.topBlockIdSource;
+        const targets = vm.runtime.targets.filter(target =>
+            target.isOriginal && target.blocks && target.blocks.getBlock(blockId));
+        if (targets.length !== 1) {
+            log.warn('Cannot locate broadcast sender: its script is missing or ambiguous.', blockId);
+            return;
+        }
+        selectBroadcastReceiver({targetId: targets[0].id, blockId: blockId});
+    }, [vm, selectBroadcastReceiver]);
+
+    // Wait until Blocks has made the selected target's workspace visible.
+    useLayoutEffect(() => {
+        if (!receiverToLocate || !blocksTabVisible || inspectOpen) return;
+        const frame = requestAnimationFrame(() => {
+            centerWorkspaceBlock(receiverToLocate.blockId, receiverToLocate.targetId, vm, useCatBlocks);
+            setReceiverToLocate(null);
+        });
+        return () => cancelAnimationFrame(frame);
+    }, [receiverToLocate, blocksTabVisible, inspectOpen, vm, useCatBlocks]);
+    /**
      * Translate the visible tab index to the existing Redux tab index.
      * @param {number} index Selected react-tabs index.
      * @returns {void}
      */
     const handleTabSelect = useCallback(index => {
+        setReceiverToLocate(null);
         if (showVisualTabs && (index === GRAPHS_TAB_INDEX || index === BROADCAST_TAB_INDEX)) {
             if (index === GRAPHS_TAB_INDEX) setInspectGraphMounted(true);
             setInspectVisual(index === GRAPHS_TAB_INDEX ? 'graphs' : 'broadcast');
@@ -620,6 +667,8 @@ const GUIComponent = props => {
                                                         <BroadcastFlowchart
                                                             broadcastEvent={inspectBroadcast}
                                                             onClose={closeInspectBroadcast}
+                                                            onSelectReceiver={selectBroadcastReceiver}
+                                                            onSelectSender={selectBroadcastSender}
                                                         />
                                                     )}
                                                     {showCodeTimeline && inspectOpen &&
@@ -691,6 +740,8 @@ const GUIComponent = props => {
                                                         <BroadcastFlowchart
                                                             broadcastEvent={selectedBroadcastEvent}
                                                             onClose={handleBroadcastClose}
+                                                            onSelectReceiver={selectBroadcastReceiver}
+                                                            onSelectSender={selectBroadcastSender}
                                                         />
                                                     </Box>
                                                 )}
@@ -817,6 +868,7 @@ GUIComponent.propTypes = {
     testsLoaded: PropTypes.bool,
     theme: PropTypes.string,
     tipsLibraryVisible: PropTypes.bool,
+    useCatBlocks: PropTypes.bool,
     vm: PropTypes.instanceOf(VM).isRequired
 };
 
@@ -857,6 +909,7 @@ const mapStateToProps = state => ({
     stageSizeMode: state.scratchGui.stageSize.stageSize,
     theme: state.scratchGui.theme.theme,
     heatmapVisible: state.scratchGui.timeSlider.heatmapVisible,
+    useCatBlocks: isTimeTravel2020(state),
 });
 
 export default injectIntl(connect(
