@@ -666,7 +666,7 @@ const GUIComponent = props => {
                                                         inspectVisual === 'broadcast' && inspectBroadcast && (
                                                         <BroadcastFlowchart
                                                             broadcastEvent={inspectBroadcast}
-                                                            onClose={closeInspectBroadcast}
+                                                            onClose={showCode}
                                                             onSelectReceiver={selectBroadcastReceiver}
                                                             onSelectSender={selectBroadcastSender}
                                                         />

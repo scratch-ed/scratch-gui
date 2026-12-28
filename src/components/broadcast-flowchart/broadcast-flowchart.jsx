@@ -261,7 +261,6 @@ const BroadcastFlowchart = ({broadcastEvent, sprites, stage, onClose, onSelectRe
                 className={`${styles.diagramContainer} ${isDragging ? styles.dragging : ''}`}
                 ref={containerRef}
                 onClick={handleNodeSelect}
-                onKeyDown={handleNodeSelect}
                 onMouseDown={handleMouseDown}
             >
                 <div
